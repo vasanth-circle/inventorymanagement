@@ -398,6 +398,7 @@ export default function AIChatbox() {
             {/* Unique Inventory AI Trigger Button */}
             <button
                 id="ai-chatbox-toggle"
+                className="print:hidden"
                 onClick={() => setOpen(o => !o)}
                 style={{
                     position: 'fixed', bottom: '88px', right: '20px', zIndex: 1000,
@@ -432,7 +433,7 @@ export default function AIChatbox() {
 
             {/* Panel */}
             {open && (
-                <div style={{
+                <div className="print:hidden" style={{
                     position: 'fixed', bottom: '150px', right: '20px',
                     width: '370px', maxWidth: 'calc(100vw - 32px)',
                     height: '520px', maxHeight: 'calc(100vh - 180px)',

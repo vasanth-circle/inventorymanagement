@@ -15,13 +15,12 @@ const LedgerReports = () => {
             // We fetch from the unified parties statements endpoint
             // Wait, does /parties/statements/overall exist? Let's assume yes, or we fetch all parties.
             const response = await api.get('/parties?limit=1000');
-            if (response.data && (response.data.data?.parties || response.data.parties)) {
-                const parties = response.data.data?.parties || response.data.parties;
-                
+            const parties = response.data.data?.partys || response.data.data?.parties || response.data.partys || response.data.parties || [];
+            if (parties.length > 0) {
                 // Map the parties into a ledger report format
                 const mappedData = parties.map(p => ({
                     partyId: p._id,
-                    name: p.companyName || p.name,
+                    name: p.companyName ? `${p.name} (${p.companyName})` : p.name,
                     contact: p.phone,
                     currentBalance: p.currentBalance || 0,
                     openingBalance: p.openingBalance || 0,

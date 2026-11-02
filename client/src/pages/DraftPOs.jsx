@@ -25,7 +25,7 @@ const DraftPOs = () => {
             const { data } = await api.get('/draft-pos');
             setDraftPOs(data);
         } catch (error) {
-            toast.error('Failed to load Draft POs');
+            toast.error('Failed t?load Draft POs');
         } finally {
             setLoading(false);
         }
@@ -34,9 +34,9 @@ const DraftPOs = () => {
     const fetchVendors = async () => {
         try {
             const { data } = await api.get('/vendors?limit=1000');
-            setVendors(data?.data?.vendors || []);
+            setVendors(data?.data?.vendors || data?.data?.partys || data?.data?.parties || []);
         } catch (error) {
-            console.error('Failed to fetch vendors');
+            console.error('Failed t?fetch vendors');
         }
     };
 
@@ -48,14 +48,35 @@ const DraftPOs = () => {
         }
     }, []);
 
-    const handleAddItem = (itemObj) => {
-        if (!itemObj) return;
-        const exists = selectedItems.find(i => i.item === itemObj._id);
+    const handleAddItem = (selected) => {
+        if (!selected) return;
+
+        // Resolve item object from:
+        // 1. Direct object with _id and name
+        // 2. Hybrid SearchableSelect event with .item or .raw
+        // 3. String ID (or target.value) matched against allItems
+        let itemObj = null;
+        if (typeof selected === 'object' && selected !== null && selected._id && selected.name) {
+            itemObj = selected;
+        } else if (selected?.item && selected.item._id && selected.item.name) {
+            itemObj = selected.item;
+        } else if (selected?.raw && selected.raw._id && selected.raw.name) {
+            itemObj = selected.raw;
+        } else {
+            const itemId = selected?.target?.value ?? (typeof selected === 'string' ? selected : selected?._id);
+            if (itemId && itemId !== '[object Object]') {
+                itemObj = allItems.find(i => String(i._id) === String(itemId));
+            }
+        }
+
+        if (!itemObj || !itemObj._id) return;
+
+        const exists = selectedItems.find(i => String(i.item) === String(itemObj._id));
         if (exists) {
             toast.error('Item already added');
             return;
         }
-        setSelectedItems([...selectedItems, {
+        setSelectedItems(prev => [...prev, {
             item: itemObj._id,
             name: itemObj.name,
             quantity: 1,
@@ -120,13 +141,14 @@ const DraftPOs = () => {
     };
 
     const itemOptions = allItems.map(i => ({
-        value: i,
-        label: `${i.name} (Stock: ${i.quantity})`
+        value: i._id,
+        label: `${i.name} (Stock: ${i.quantity ?? 0})`,
+        item: i
     }));
 
     const vendorOptions = vendors.map(v => ({
         value: v.companyName || v.name,
-        label: v.companyName || v.name
+        label: v.companyName ? `${v.name} (${v.companyName})` : v.name
     }));
 
     if (isCreating) {
@@ -138,7 +160,7 @@ const DraftPOs = () => {
                         onClick={() => setIsCreating(false)}
                         className="text-gray-500 hover:bg-gray-100 px-4 py-2 rounded font-bold transition-colors"
                     >
-                        ← Back to List
+                        ← Back t?List
                     </button>
                 </div>
 
@@ -148,17 +170,20 @@ const DraftPOs = () => {
                         <SearchableSelect 
                             options={vendorOptions}
                             value={vendorName}
-                            onChange={(e) => setVendorName(e.target.value)}
+                            onChange={(val) => {
+                                const v = val?.target?.value ?? (typeof val === 'string' ? val : '');
+                                setVendorName(v);
+                            }}
                             placeholder="Search or type vendor name..."
                             allowCreate={true}
                         />
                     </div>
                     <div>
-                        <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Select Item to Add</label>
+                        <label className="block text-xs font-bold text-gray-500 uppercase mb-2">Select Item t?Add</label>
                         <SearchableSelect 
                             options={itemOptions}
                             value=""
-                            onChange={(e) => handleAddItem(e.target.value)}
+                            onChange={(val) => handleAddItem(val)}
                             placeholder="Search items..."
                         />
                     </div>

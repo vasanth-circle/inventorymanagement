@@ -41,9 +41,15 @@ export const getPartys = async (req, res, next) => {
 
         sendResponse(res, 200, {
             partys,
+            parties: partys,
+            customers: partys,
+            vendors: partys,
             totalPages: Math.ceil(total / limit),
             currentPage: Number(page),
-            totalPartys: total
+            totalPartys: total,
+            totalParties: total,
+            totalCustomers: total,
+            totalVendors: total
         }, 'Partys fetched successfully');
     } catch (error) {
         next(error);
@@ -732,8 +738,9 @@ export const unlockParty = async (req, res, next) => {
 export const getPartyReceivables = async (req, res, next) => {
     try {
         const query = { ...tenantQuery(req), isActive: true };
-        if (req.query.party) {
-            query._id = req.query.party;
+        const targetParty = req.query.party || req.query.customer || req.query.vendor;
+        if (targetParty) {
+            query._id = targetParty;
         }
         const partys = await Party.find(query).sort({ name: 1 });
         const currentDate = new Date();
@@ -809,6 +816,8 @@ export const getPartyReceivables = async (req, res, next) => {
             if (pendingBills.length > 0) {
                 receivablesData.push({
                     partyId: party._id,
+                    customerId: party._id,
+                    vendorId: party._id,
                     name: party.companyName || party.name,
                     contact: party.phone,
                     address: [
@@ -909,6 +918,9 @@ export const getPartyOutstandingSummary = async (req, res, next) => {
 
             return {
                 partyId: party._id,
+                customerId: party._id,
+                customer: party,
+                party,
                 name: party.companyName || party.name,
                 phone: party.phone,
                 totalDebit,

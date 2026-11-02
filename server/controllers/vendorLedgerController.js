@@ -2,6 +2,7 @@ import Ledger from '../models/Ledger.js';
 import CustomerLedger from '../models/CustomerLedger.js';
 import Vendor from '../models/Vendor.js';
 import Customer from '../models/Customer.js';
+import Party from '../models/Party.js';
 import User from '../models/User.js';
 import { sendResponse, sendError } from '../utils/standardResponse.js';
 import { tenantQuery } from '../utils/tenantQuery.js';
@@ -10,11 +11,18 @@ import { tenantQuery } from '../utils/tenantQuery.js';
  * Helper to recalculate running balance for a vendor's ledger chronologically
  */
 export const recalculateVendorBalance = async (vendorId, tenantId) => {
-    const vendor = await Vendor.findOne({ _id: vendorId, tenantId });
+    let vendor = await Vendor.findOne({ _id: vendorId, tenantId });
+    let isParty = false;
+    if (!vendor) {
+        vendor = await Party.findOne({ _id: vendorId, tenantId });
+        isParty = true;
+    }
     if (!vendor) return;
 
-    const entries = await Ledger.find({ partyType: 'Vendor', party: vendorId, tenantId })
-        .sort({ date: 1, createdAt: 1 });
+    const entries = await Ledger.find({
+        $or: [{ party: vendorId }, { vendor: vendorId }],
+        tenantId
+    }).sort({ date: 1, createdAt: 1 });
 
     let running = vendor.openingBalance || 0;
     for (const entry of entries) {
@@ -29,7 +37,11 @@ export const recalculateVendorBalance = async (vendorId, tenantId) => {
         }
     }
 
-    await Vendor.findByIdAndUpdate(vendorId, { currentBalance: running });
+    if (isParty) {
+        await Party.findByIdAndUpdate(vendorId, { currentBalance: running });
+    } else {
+        await Vendor.findByIdAndUpdate(vendorId, { currentBalance: running });
+    }
     return running;
 };
 
@@ -40,7 +52,10 @@ export const getVendorLedger = async (req, res, next) => {
     try {
         const { vendorId } = req.params;
         const { from, to } = req.query;
-        const query = { vendor: vendorId, ...tenantQuery(req) };
+        const query = {
+            $or: [{ party: vendorId }, { vendor: vendorId }],
+            ...tenantQuery(req)
+        };
 
         // Date range filter support
         if (from || to) {
@@ -53,12 +68,16 @@ export const getVendorLedger = async (req, res, next) => {
             .populate({ path: 'createdBy', model: User, select: 'name email' })
             .sort({ date: 1, createdAt: 1 });
 
-        const vendor = await Vendor.findOne({ _id: vendorId, ...tenantQuery(req) });
+        let vendor = await Vendor.findOne({ _id: vendorId, ...tenantQuery(req) });
+        if (!vendor) {
+            vendor = await Party.findOne({ _id: vendorId, ...tenantQuery(req) });
+        }
 
         // Calculate Balance Brought Forward (bbf)
         let bbf = vendor?.openingBalance || 0;
         if (from) {
-            const previousEntries = await Ledger.find({ partyType: 'Vendor', party: vendorId,
+            const previousEntries = await Ledger.find({
+                $or: [{ party: vendorId }, { vendor: vendorId }],
                 ...tenantQuery(req),
                 date: { $lt: new Date(from) }
             });
@@ -68,8 +87,10 @@ export const getVendorLedger = async (req, res, next) => {
         }
 
         // Last entry balance = current balance
-        const lastEntry = await Ledger.findOne({ partyType: 'Vendor', party: vendorId, ...tenantQuery(req) })
-            .sort({ date: -1, createdAt: -1 });
+        const lastEntry = await Ledger.findOne({
+            $or: [{ party: vendorId }, { vendor: vendorId }],
+            ...tenantQuery(req)
+        }).sort({ date: -1, createdAt: -1 });
         const currentBalance = lastEntry ? lastEntry.balance : (vendor?.openingBalance || 0);
 
         sendResponse(res, 200, { ledger, vendor, bbf, currentBalance }, 'Vendor ledger fetched successfully');
@@ -85,16 +106,25 @@ export const recordPayment = async (req, res, next) => {
     try {
         const { vendorId, amount, date, paymentMode, notes, description } = req.body;
 
-        const vendor = await Vendor.findOne({ _id: vendorId, ...tenantQuery(req) });
+        let vendor = await Vendor.findOne({ _id: vendorId, ...tenantQuery(req) });
+        if (!vendor) {
+            vendor = await Party.findOne({ _id: vendorId, ...tenantQuery(req) });
+        }
         if (!vendor) {
             return sendError(res, 404, 'Vendor not found');
         }
 
-        const lastEntry = await Ledger.findOne({ partyType: 'Vendor', party: vendorId, ...tenantQuery(req) }).sort({ date: -1, createdAt: -1 });
+        const lastEntry = await Ledger.findOne({
+            $or: [{ party: vendorId }, { vendor: vendorId }],
+            ...tenantQuery(req)
+        }).sort({ date: -1, createdAt: -1 });
         const previousBalance = lastEntry ? lastEntry.balance : (vendor.openingBalance || 0);
         
         // Debit reduces our liability (balance)
-        const ledgerEntry = await Ledger.create({ tenantId: req.tenantId, partyType: 'Vendor', party: vendorId,
+        const ledgerEntry = await Ledger.create({
+            tenantId: req.tenantId,
+            partyType: 'Vendor',
+            party: vendorId,
             date: date || new Date(),
             type: 'payment',
             refType: 'Manual',
@@ -146,7 +176,7 @@ export const updatePayment = async (req, res, next) => {
 
         await entry.save();
         
-        await recalculateVendorBalance(entry.vendor, req.tenantId);
+        await recalculateVendorBalance(entry.party || entry.vendor, req.tenantId);
 
         sendResponse(res, 200, { entry }, 'Payment updated successfully');
     } catch (error) {
@@ -168,7 +198,7 @@ export const deletePayment = async (req, res, next) => {
         if (entry.refType !== 'Manual') return sendError(res, 400, 'Only manually recorded payments can be deleted');
         if (entry.type !== 'payment') return sendError(res, 400, 'Only payment entries can be deleted');
 
-        const vendorId = entry.vendor;
+        const vendorId = entry.party || entry.vendor;
         await Ledger.deleteOne({ _id: entry._id });
         
         await recalculateVendorBalance(vendorId, req.tenantId);
@@ -186,7 +216,10 @@ export const addAdjustment = async (req, res, next) => {
     try {
         const { vendorId, amount, type, date, notes, description } = req.body; // type: 'debit' or 'credit'
 
-        const vendor = await Vendor.findOne({ _id: vendorId, ...tenantQuery(req) });
+        let vendor = await Vendor.findOne({ _id: vendorId, ...tenantQuery(req) });
+        if (!vendor) {
+            vendor = await Party.findOne({ _id: vendorId, ...tenantQuery(req) });
+        }
         if (!vendor) {
             return sendError(res, 404, 'Vendor not found');
         }
@@ -194,7 +227,10 @@ export const addAdjustment = async (req, res, next) => {
         const debit = type === 'debit' ? amount : 0;
         const credit = type === 'credit' ? amount : 0;
 
-        const ledgerEntry = await Ledger.create({ tenantId: req.tenantId, partyType: 'Vendor', party: vendorId,
+        const ledgerEntry = await Ledger.create({
+            tenantId: req.tenantId,
+            partyType: 'Vendor',
+            party: vendorId,
             date: date || new Date(),
             type: 'adjustment',
             refType: 'Manual',
@@ -222,11 +258,17 @@ export const getVendorOverallStatement = async (req, res, next) => {
     try {
         console.log('Fetching overall vendor statements for tenant:', req.tenantId);
         const query = { ...tenantQuery(req), isActive: true };
-        const vendors = await Vendor.find(query).sort({ name: 1 });
+        let vendors = await Vendor.find(query).sort({ name: 1 });
+        if (!vendors || vendors.length === 0) {
+            vendors = await Party.find(query).sort({ name: 1 });
+        }
 
         const statements = await Promise.all(vendors.map(async (vendor) => {
             try {
-                const entries = await Ledger.find({ partyType: 'Vendor', party: vendor._id, ...tenantQuery(req) }).sort({ date: 1, createdAt: 1 });
+                const entries = await Ledger.find({
+                    $or: [{ party: vendor._id }, { vendor: vendor._id }],
+                    ...tenantQuery(req)
+                }).sort({ date: 1, createdAt: 1 });
                 
                 let totalBilled = 0;
                 let totalPaid = 0;
@@ -294,7 +336,10 @@ export const getVendorPayables = async (req, res, next) => {
         if (req.query.vendor) {
             query._id = req.query.vendor;
         }
-        const vendors = await Vendor.find(query).sort({ name: 1 });
+        let vendors = await Vendor.find(query).sort({ name: 1 });
+        if (!vendors || vendors.length === 0) {
+            vendors = await Party.find(query).sort({ name: 1 });
+        }
         const currentDate = new Date();
         const fromDate = req.query.from ? new Date(req.query.from) : null;
         if (fromDate) fromDate.setHours(0, 0, 0, 0);
@@ -304,8 +349,10 @@ export const getVendorPayables = async (req, res, next) => {
         const payablesData = [];
 
         await Promise.all(vendors.map(async (vendor) => {
-            const entries = await Ledger.find({ partyType: 'Vendor', party: vendor._id, ...tenantQuery(req) })
-                .sort({ date: 1, createdAt: 1 });
+            const entries = await Ledger.find({
+                $or: [{ party: vendor._id }, { vendor: vendor._id }],
+                ...tenantQuery(req)
+            }).sort({ date: 1, createdAt: 1 });
 
             // credit = purchase bill (we owe vendor), debit = we paid
             let totalDebits = entries.reduce((sum, e) => sum + (e.debit || 0), 0);
@@ -389,14 +436,20 @@ export const getVendorPayables = async (req, res, next) => {
 export const getVendorOutstandingSummary = async (req, res, next) => {
     try {
         const query = { ...tenantQuery(req), isActive: true };
-        const vendors = await Vendor.find(query).sort({ name: 1 });
+        let vendors = await Vendor.find(query).sort({ name: 1 });
+        if (!vendors || vendors.length === 0) {
+            vendors = await Party.find(query).sort({ name: 1 });
+        }
         const fromDate = req.query.from ? new Date(req.query.from) : null;
         if (fromDate) fromDate.setHours(0, 0, 0, 0);
         const toDate = req.query.to ? new Date(req.query.to) : null;
         if (toDate) toDate.setHours(23, 59, 59, 999);
 
         const summaries = await Promise.all(vendors.map(async (vendor) => {
-            const baseQuery = { vendor: vendor._id, ...tenantQuery(req) };
+            const baseQuery = {
+                $or: [{ party: vendor._id }, { vendor: vendor._id }],
+                ...tenantQuery(req)
+            };
             const openBal = vendor.openingBalance || 0;
 
             // All-time ledger entries
@@ -626,6 +679,7 @@ export const getVendorPaymentsReport = async (req, res, next) => {
         }
 
         const payments = await Ledger.find(query)
+            .populate('party', 'name companyName phone')
             .populate('vendor', 'name companyName phone')
             .populate('createdBy', 'name')
             .sort({ date: -1, createdAt: -1 });

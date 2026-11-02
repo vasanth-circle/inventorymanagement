@@ -63,13 +63,15 @@ function AppLayout({ children }) {
     });
 
     return (
-        <div className="flex h-screen print:h-auto print:block overflow-hidden print:overflow-visible" style={{ background: 'var(--bg-color)' }}>
+        <div className="flex h-screen print:h-auto print:block overflow-hidden print:overflow-visible print:bg-white" style={{ background: 'var(--bg-color)' }}>
             {/* Sidebar with mobile responsiveness */}
-            <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+            <div className="print:hidden">
+                <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+            </div>
             
-            <div className="flex-1 flex flex-col min-w-0 overflow-hidden print:overflow-visible relative print:static">
+            <div className="flex-1 flex flex-col min-w-0 overflow-hidden print:overflow-visible relative print:static print:w-full print:max-w-none">
                 <Navbar toggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-                <main className="flex-1 overflow-y-auto print:overflow-visible p-4 lg:p-8 pb-20 lg:pb-8 print:p-0">
+                <main className="flex-1 overflow-y-auto print:overflow-visible p-4 lg:p-8 pb-20 lg:pb-8 print:p-0 print:m-0 print:w-full print:max-w-none">
                     {children}
                 </main>
                 <BottomNav />

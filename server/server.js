@@ -122,6 +122,8 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/excel', excelRoutes);
 app.use('/api/parties', partyRoutes);
+app.use('/api/customers', partyRoutes);
+app.use('/api/vendors', partyRoutes);
 app.use('/api/sales-orders', salesOrderRoutes);
 
 app.use('/api/purchase-orders', purchaseOrderRoutes);

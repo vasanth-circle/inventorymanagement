@@ -708,3 +708,63 @@ h1,h2,h3,h4,h5,h6 {
 .filter-bar select:hover {
   border-color: var(--primary-300);
 }
+
+
+/* Global Print Styles */
+@media print {
+  aside,
+  nav,
+  .print\:hidden,
+  #ai-chatbox-toggle,
+  [id*="ai-chat"],
+  .fixed,
+  button:not(.print-include) {
+    display: none !important;
+  }
+
+  body, html, #root {
+    background: #ffffff !important;
+    color: #000000 !important;
+    height: auto !important;
+    min-height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .print\:block {
+    display: block !important;
+  }
+
+  .print-container {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  table {
+    width: 100% !important;
+    page-break-inside: auto;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+}

@@ -22,7 +22,7 @@ const EditModal = ({ tx, onClose, onSave }) => {
     });
     const [saving, setSaving] = useState(false);
 
-    const entityName = tx.customer?.companyName || tx.customer?.name || tx.vendor?.companyName || tx.vendor?.name || 'Unknown';
+    const entityName = tx.party?.companyName || tx.party?.name || tx.customer?.companyName || tx.customer?.name || tx.vendor?.companyName || tx.vendor?.name || 'Unknown';
 
     const handleQtyOrRateChange = (field, value) => {
         const updated = { ...form, [field]: value };
@@ -151,7 +151,7 @@ const EditModal = ({ tx, onClose, onSave }) => {
 // ─── Delete Confirm Modal ──────────────────────────────────────────────────────
 const DeleteModal = ({ tx, onClose, onDeleted }) => {
     const [deleting, setDeleting] = useState(false);
-    const entityName = tx.customer?.companyName || tx.customer?.name || tx.vendor?.companyName || tx.vendor?.name || 'Unknown';
+    const entityName = tx.party?.companyName || tx.party?.name || tx.customer?.companyName || tx.customer?.name || tx.vendor?.companyName || tx.vendor?.name || 'Unknown';
     const amount = tx.total !== undefined ? tx.total : (tx.quantity || 0) * (tx.rate || 0);
 
     const handleDelete = async () => {
@@ -206,7 +206,7 @@ const DeleteModal = ({ tx, onClose, onDeleted }) => {
 // ─── Delete Group Confirm Modal ────────────────────────────────────────────────
 const DeleteGroupModal = ({ group, onClose, onDeleted }) => {
     const [deleting, setDeleting] = useState(false);
-    const entityName = group.customer?.companyName || group.customer?.name || group.vendor?.companyName || group.vendor?.name || 'Unknown';
+    const entityName = group.party?.companyName || group.party?.name || group.customer?.companyName || group.customer?.name || group.vendor?.companyName || group.vendor?.name || 'Unknown';
     const amount = group.totalAmount;
 
     const handleDelete = async () => {
@@ -350,7 +350,7 @@ const StockReturnsList = () => {
     }, [returns]);
 
     const filteredReturns = groupedReturns.filter(group => {
-        const entityName = (group.customer?.name || group.customer?.companyName || group.vendor?.name || group.vendor?.companyName || '').toLowerCase();
+        const entityName = (group.party?.name || group.party?.companyName || group.customer?.name || group.customer?.companyName || group.vendor?.name || group.vendor?.companyName || '').toLowerCase();
         const matchSearch = !searchTerm || entityName.includes(searchTerm.toLowerCase()) || group.items.some(it => (it.item?.name || '').toLowerCase().includes(searchTerm.toLowerCase()));
         
         let matchDate = true;
@@ -419,7 +419,7 @@ const StockReturnsList = () => {
                             </thead>
                             <tbody className="divide-y divide-gray-100">
                                 {paginatedReturns.map((group) => {
-                                    const entityName = group.customer?.companyName || group.customer?.name || group.vendor?.companyName || group.vendor?.name || 'Unknown';
+                                    const entityName = group.party?.companyName || group.party?.name || group.customer?.companyName || group.customer?.name || group.vendor?.companyName || group.vendor?.name || 'Unknown';
                                     const entityType = group.returnType === 'customer' ? 'Customer' : 'Vendor';
                                     const amount = group.totalAmount;
                                     const isExpanded = expandedGroups.has(group._id);
@@ -522,7 +522,7 @@ const StockReturnsList = () => {
                     {/* Mobile Cards */}
                     <div className="lg:hidden space-y-3">
                         {paginatedReturns.map((group) => {
-                            const entityName = group.customer?.companyName || group.customer?.name || group.vendor?.companyName || group.vendor?.name || 'Unknown';
+                            const entityName = group.party?.companyName || group.party?.name || group.customer?.companyName || group.customer?.name || group.vendor?.companyName || group.vendor?.name || 'Unknown';
                             const amount = group.totalAmount;
                             const isExpanded = expandedGroups.has(group._id);
                             return (

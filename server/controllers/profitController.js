@@ -50,6 +50,7 @@ export const getProfitReport = async (req, res, next) => {
         }
 
         const orders = await SalesOrder.find(query)
+            .populate('party', 'name companyName')
             .populate('customer', 'name companyName')
             .populate({ path: 'user', model: User, select: 'name' })
             .sort({ orderDate: 1 });
@@ -151,7 +152,7 @@ export const getProfitReport = async (req, res, next) => {
             billWise.push({
                 orderNumber: order.orderNumber,
                 date: order.orderDate,
-                customer: order.customer?.companyName || order.customer?.name || 'Walk-in',
+                customer: order.party?.companyName || order.party?.name || order.customer?.companyName || order.customer?.name || 'Walk-in',
                 user: order.user?.name || 'System',
                 revenue: orderRevenue,
                 cogs: orderCogs,

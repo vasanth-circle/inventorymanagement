@@ -913,15 +913,19 @@ export const generateInvoiceHtml = (order, settings, docType = 'invoice') => {
 // Main print dispatcher
 // ─────────────────────────────────────────────────────────────────────────────
 export const printDocument = (order, settings, docType = 'invoice') => {
+    const normalizedOrder = {
+        ...order,
+        customer: order.customer || order.party
+    };
     const templateNo = docType === 'quotation'
         ? (settings?.documentConfig?.quotationTemplate || 1)
         : (settings?.documentConfig?.invoiceTemplate || 1);
 
     let html;
-    if (templateNo === 2) html = template2(order, settings, docType);
-    else if (templateNo === 3) html = template3(order, settings, docType);
-    else if (templateNo === 4) html = template4(order, settings, docType);
-    else html = template1(order, settings, docType);
+    if (templateNo === 2) html = template2(normalizedOrder, settings, docType);
+    else if (templateNo === 3) html = template3(normalizedOrder, settings, docType);
+    else if (templateNo === 4) html = template4(normalizedOrder, settings, docType);
+    else html = template1(normalizedOrder, settings, docType);
 
     executePrint(html);
 };

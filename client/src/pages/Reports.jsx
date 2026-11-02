@@ -26,7 +26,7 @@ const Reports = () => {
     const [selectedItem, setSelectedItem] = useState('');
 
     useEffect(() => {
-        api.get('/parties?limit=1000').then(res => setParties(res.data.data?.parties || res.data.parties || [])).catch(() => {});
+        api.get('/parties?limit=1000').then(res => setParties(res.data.data?.partys || res.data.data?.parties || res.data.partys || res.data.parties || [])).catch(() => {});
         api.get('/items?limit=5000').then(res => setItemsList(res.data.items || res.data.data?.items || [])).catch(() => {});
     }, []);
 
@@ -88,7 +88,10 @@ const Reports = () => {
                 const params = {};
                 if (filters.startDate) params.from = filters.startDate;
                 if (filters.endDate) params.to = filters.endDate;
-                if (selectedParty) params.customer = selectedParty;
+                if (selectedParty) {
+                    params.party = selectedParty;
+                    params.customer = selectedParty;
+                }
                 const response = await api.get('/parties/reports/receivables', { params });
                 if (response.data && response.data.data) {
                     setReportData(response.data.data);
@@ -103,17 +106,22 @@ const Reports = () => {
                 }
             } else if (reportType === 'detailed_ledger') {
                 if (!selectedParty) {
-                    toast.error('Please select a customer first');
+                    toast.error('Please select a customer/party first');
                     return;
                 }
                 const params = {};
                 if (filters.startDate) params.from = filters.startDate;
                 if (filters.endDate) params.to = filters.endDate;
                 
-                const response = await api.get(`/customers/${selectedParty}/statement`, { params });
+                let response;
+                try {
+                    response = await api.get(`/parties/${selectedParty}/statement`, { params });
+                } catch {
+                    response = await api.get(`/customers/${selectedParty}/statement`, { params });
+                }
                 if (response.data && response.data.data) {
-                    setReportData(response.data.data.entries);
-                    setSummary(response.data.data); // Stores customer, summary info
+                    setReportData(response.data.data.entries || []);
+                    setSummary(response.data.data); // Stores party/customer, summary info
                     toast.success('Detailed Ledger generated');
                 }
             } else if (reportType === 'returns') {
@@ -223,7 +231,7 @@ const Reports = () => {
         } else if (reportType === 'returns') {
             exportData = reportData.map(tx => ({
                 'Date': formatDateTime(tx.createdAt),
-                'Entity': tx.customer?.companyName || tx.customer?.name || tx.vendor?.companyName || tx.vendor?.name || 'Unknown',
+                'Entity': tx.party?.companyName || tx.party?.name || tx.customer?.companyName || tx.customer?.name || tx.vendor?.companyName || tx.vendor?.name || 'Unknown',
                 'Type': tx.returnType,
                 'Item': tx.item?.name || 'N/A',
                 'Quantity': tx.quantity,
@@ -284,8 +292,309 @@ const Reports = () => {
         if (reportType === 'daywise_receivables') {
             printTallyReceivables(reportData);
         } else if (reportType === 'detailed_ledger' && summary) {
-            printTallyLedger(summary.customer, reportData, summary.summary);
+            printTallyLedger(summary.party || summary.customer, reportData, summary.summary);
         }
+    };
+
+    const handlePrintReport = () => {
+        if (!reportData || reportData.length === 0) {
+            toast.error('No data to print');
+            return;
+        }
+
+        const companyName = billingSettings?.companyName || 'Inventory Suite';
+        const address = [billingSettings?.address, billingSettings?.city, billingSettings?.state].filter(Boolean).join(', ');
+        const phone = [billingSettings?.phone1, billingSettings?.phone2].filter(Boolean).join(' / ');
+        const gst = billingSettings?.gstNumber ? `GSTIN: ${billingSettings.gstNumber}` : '';
+        const reportTitle = navButtons.find(b => b.id === reportType)?.label?.replace(/[^a-zA-Z\s/]/g, '').trim() || 'Report';
+        const printDate = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+        const dateRange = (filters.startDate || filters.endDate)
+            ? `Period: ${filters.startDate || 'Beginning'} to ${filters.endDate || 'Present'}`
+            : '';
+
+        let tableHtml = '';
+
+        if (reportType === 'stock') {
+            const totalQty = reportData.reduce((s, i) => s + (i.quantity || 0), 0);
+            const totalVal = reportData.reduce((s, i) => s + ((i.quantity || 0) * (i.purchasePrice || i.price || 0)), 0);
+            tableHtml = `
+                <thead>
+                    <tr>
+                        <th style="width: 35px; text-align: center;">#</th>
+                        <th>Item Name</th>
+                        <th>Category</th>
+                        <th style="text-align: center;">Stock Qty</th>
+                        <th style="text-align: right;">Rate (₹)</th>
+                        <th style="text-align: right;">Total Value (₹)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${reportData.map((item, idx) => `
+                        <tr>
+                            <td style="text-align: center;">${idx + 1}</td>
+                            <td><b>${item.name || '-'}</b>${item.sku ? `<br/><small style="color: #64748b;">SKU: ${item.sku}</small>` : ''}</td>
+                            <td>${item.category?.name || '-'}</td>
+                            <td style="text-align: center; font-weight: bold;">${item.quantity ?? 0} ${item.unit || ''}</td>
+                            <td style="text-align: right;">${(item.purchasePrice || item.price || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td style="text-align: right; font-weight: bold;">${((item.quantity || 0) * (item.purchasePrice || item.price || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+                <tfoot>
+                    <tr style="background: #f1f5f9; font-weight: bold;">
+                        <td colspan="3" style="text-align: right;">TOTAL:</td>
+                        <td style="text-align: center;">${totalQty}</td>
+                        <td></td>
+                        <td style="text-align: right; color: #0f766e;">₹${totalVal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                    </tr>
+                </tfoot>
+            `;
+        } else if (reportType === 'inward') {
+            const totalQty = reportData.reduce((s, t) => s + (t.quantity || 0), 0);
+            tableHtml = `
+                <thead>
+                    <tr>
+                        <th style="width: 35px; text-align: center;">#</th>
+                        <th>Date & Time</th>
+                        <th>Item</th>
+                        <th style="text-align: center;">Quantity</th>
+                        <th>Supplier / Reason</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${reportData.map((t, idx) => `
+                        <tr>
+                            <td style="text-align: center;">${idx + 1}</td>
+                            <td>${new Date(t.createdAt).toLocaleString('en-IN')}</td>
+                            <td><b>${t.item?.name || 'N/A'}</b></td>
+                            <td style="text-align: center; font-weight: bold; color: #16a34a;">+${t.quantity}</td>
+                            <td>${t.reason || '-'}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+                <tfoot>
+                    <tr style="background: #f1f5f9; font-weight: bold;">
+                        <td colspan="3" style="text-align: right;">TOTAL INWARD:</td>
+                        <td style="text-align: center; color: #16a34a;">+${totalQty}</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
+            `;
+        } else if (reportType === 'sales') {
+            const totalSales = reportData.reduce((sum, order) => sum + ((order.totalAmount || 0) - (order.oldBalance || 0) + (order.advanceAmount || 0)), 0);
+            tableHtml = `
+                <thead>
+                    <tr>
+                        <th style="width: 35px; text-align: center;">#</th>
+                        <th>Date</th>
+                        <th>Order #</th>
+                        <th>Customer / Party</th>
+                        <th style="text-align: right;">Net Amount (₹)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${reportData.map((order, idx) => {
+                        const net = (order.totalAmount || 0) - (order.oldBalance || 0) + (order.advanceAmount || 0);
+                        const custName = order.party?.companyName || order.party?.name || order.customer?.companyName || order.customer?.name || '-';
+                        return `
+                            <tr>
+                                <td style="text-align: center;">${idx + 1}</td>
+                                <td>${new Date(order.orderDate).toLocaleDateString('en-IN')}</td>
+                                <td><b>${order.orderNumber}</b></td>
+                                <td>${custName}</td>
+                                <td style="text-align: right; font-weight: bold;">₹${net.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+                <tfoot>
+                    <tr style="background: #f1f5f9; font-weight: bold;">
+                        <td colspan="4" style="text-align: right;">TOTAL SALES:</td>
+                        <td style="text-align: right; color: #4338ca;">₹${totalSales.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                    </tr>
+                </tfoot>
+            `;
+        } else if (reportType === 'damaged_goods') {
+            const totalQty = reportData.reduce((s, i) => s + (i.damagedQuantity || 0), 0);
+            const totalVal = reportData.reduce((s, i) => s + ((i.damagedQuantity || 0) * (i.purchasePrice || i.price || 0)), 0);
+            tableHtml = `
+                <thead>
+                    <tr>
+                        <th style="width: 35px; text-align: center;">#</th>
+                        <th>Item Name</th>
+                        <th>Category</th>
+                        <th style="text-align: center;">Damaged Qty</th>
+                        <th style="text-align: right;">Loss Value (₹)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${reportData.map((item, idx) => `
+                        <tr>
+                            <td style="text-align: center;">${idx + 1}</td>
+                            <td><b>${item.name || '-'}</b></td>
+                            <td>${item.category?.name || '-'}</td>
+                            <td style="text-align: center; font-weight: bold; color: #dc2626;">${item.damagedQuantity} ${item.unit || ''}</td>
+                            <td style="text-align: right; font-weight: bold; color: #dc2626;">₹${((item.damagedQuantity || 0) * (item.purchasePrice || item.price || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+                <tfoot>
+                    <tr style="background: #fef2f2; font-weight: bold; color: #dc2626;">
+                        <td colspan="3" style="text-align: right;">TOTAL DAMAGE:</td>
+                        <td style="text-align: center;">${totalQty}</td>
+                        <td style="text-align: right;">₹${totalVal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                    </tr>
+                </tfoot>
+            `;
+        } else if (reportType === 'returns') {
+            const totalAmt = reportData.reduce((s, t) => s + ((t.quantity || 0) * (t.rate || 0)), 0);
+            tableHtml = `
+                <thead>
+                    <tr>
+                        <th style="width: 35px; text-align: center;">#</th>
+                        <th>Date & Time</th>
+                        <th>Entity</th>
+                        <th>Item</th>
+                        <th style="text-align: center;">Qty</th>
+                        <th style="text-align: right;">Rate (₹)</th>
+                        <th style="text-align: right;">Amount (₹)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${reportData.map((t, idx) => `
+                        <tr>
+                            <td style="text-align: center;">${idx + 1}</td>
+                            <td>${new Date(t.createdAt).toLocaleString('en-IN')}</td>
+                            <td><b>${t.party?.companyName || t.party?.name || t.customer?.companyName || t.customer?.name || t.vendor?.companyName || t.vendor?.name || '-'}</b></td>
+                            <td>${t.item?.name || 'N/A'}</td>
+                            <td style="text-align: center; font-weight: bold;">${t.quantity}</td>
+                            <td style="text-align: right;">₹${(t.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td style="text-align: right; font-weight: bold;">₹${((t.quantity || 0) * (t.rate || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+                <tfoot>
+                    <tr style="background: #f1f5f9; font-weight: bold;">
+                        <td colspan="6" style="text-align: right;">TOTAL RETURNS:</td>
+                        <td style="text-align: right; color: #7c3aed;">₹${totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                    </tr>
+                </tfoot>
+            `;
+        } else if (reportType === 'performance') {
+            tableHtml = `
+                <thead>
+                    <tr>
+                        <th style="width: 35px; text-align: center;">#</th>
+                        <th>Sales Representative</th>
+                        <th style="text-align: center;">Invoices Count</th>
+                        <th style="text-align: right;">Invoice Amount (₹)</th>
+                        <th style="text-align: center;">Quotations Count</th>
+                        <th style="text-align: right;">Quotation Amount (₹)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${reportData.map((u, idx) => `
+                        <tr>
+                            <td style="text-align: center;">${idx + 1}</td>
+                            <td><b>${u.name}</b></td>
+                            <td style="text-align: center;">${u.invoiceCount}</td>
+                            <td style="text-align: right; font-weight: bold; color: #16a34a;">₹${u.invoiceAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                            <td style="text-align: center;">${u.quotationCount}</td>
+                            <td style="text-align: right; font-weight: bold; color: #ea580c;">₹${u.quotationAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            `;
+        } else if (reportType === 'item_history') {
+            tableHtml = `
+                <thead>
+                    <tr>
+                        <th style="width: 35px; text-align: center;">#</th>
+                        <th>Date</th>
+                        <th>Type</th>
+                        <th>Party</th>
+                        <th>Bill / Ref No</th>
+                        <th style="text-align: center;">Qty</th>
+                        <th style="text-align: right;">Rate (₹)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${reportData.map((tx, idx) => `
+                        <tr>
+                            <td style="text-align: center;">${idx + 1}</td>
+                            <td>${new Date(tx.date).toLocaleDateString('en-IN')}</td>
+                            <td><span style="font-weight: bold; text-transform: uppercase;">${tx.type}</span></td>
+                            <td><b>${tx.partyName || '-'}</b></td>
+                            <td>${tx.billNumber || '-'}</td>
+                            <td style="text-align: center; font-weight: bold;">${tx.quantity}</td>
+                            <td style="text-align: right;">₹${(tx.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            `;
+        } else if (reportType === 'daywise_receivables') {
+            printTallyReceivables(reportData);
+            return;
+        } else if (reportType === 'detailed_ledger' && summary) {
+            printTallyLedger(summary.party || summary.customer, reportData, summary.summary);
+            return;
+        }
+
+        const html = `<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>${reportTitle} - ${companyName}</title>
+    <style>
+        @page { size: A4 portrait; margin: 12mm 10mm; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 11px; color: #1e293b; margin: 0; padding: 14px; }
+        .header { border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+        .company-name { font-size: 20px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; }
+        .company-info { font-size: 10px; color: #64748b; margin-top: 3px; line-height: 1.4; }
+        .report-header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 12px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }
+        .report-title { font-size: 14px; font-weight: 800; text-transform: uppercase; color: #0f172a; letter-spacing: 0.5px; }
+        .report-meta { font-size: 10px; color: #64748b; text-align: right; }
+        table { width: 100%; border-collapse: collapse; font-size: 10px; margin-top: 4px; }
+        th { background: #f1f5f9; color: #334155; font-weight: 700; text-transform: uppercase; font-size: 9px; letter-spacing: 0.5px; padding: 7px 8px; border: 1px solid #cbd5e1; text-align: left; }
+        td { padding: 6px 8px; border: 1px solid #e2e8f0; }
+        tr:nth-child(even) { background: #fafafa; }
+        .footer { margin-top: 16px; font-size: 9px; color: #94a3b8; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 8px; }
+        @media print {
+            body { padding: 0; }
+            .header { border-color: #000; }
+            th { background: #f1f5f9 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            tr { page-break-inside: avoid; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="company-name">${companyName}</div>
+        <div class="company-info">
+            ${address ? `<div>${address}</div>` : ''}
+            <div>${phone ? `Phone: ${phone}` : ''} ${gst ? ` | ${gst}` : ''}</div>
+        </div>
+    </div>
+    <div class="report-header">
+        <div>
+            <div class="report-title">${reportTitle}</div>
+            ${dateRange ? `<div style="font-size: 10px; color: #64748b; margin-top: 2px;">${dateRange}</div>` : ''}
+        </div>
+        <div class="report-meta">
+            <div>Printed: ${printDate}</div>
+            <div>Records: ${reportData.length}</div>
+        </div>
+    </div>
+    <table>
+        ${tableHtml}
+    </table>
+    <div class="footer">
+        Generated by ${companyName} Inventory Suite on ${printDate}
+    </div>
+</body>
+</html>`;
+
+        executePrint(html);
     };
 
     const renderTable = () => {
@@ -445,8 +754,8 @@ const Reports = () => {
             const groupedReportData = [];
             let currentGroup = null;
 
-            reportData.forEach((entry) => {
-                const dateStr = new Date(entry.date).toDateString();
+            (reportData || []).forEach((entry) => {
+                const dateStr = entry.date ? new Date(entry.date).toDateString() : '';
                 const isRefund = entry.description && (entry.description.includes('Refund') || entry.description.includes('Return'));
                 
                 if (isRefund && entry.refNumber) {
@@ -484,12 +793,12 @@ const Reports = () => {
                         <tbody className="divide-y divide-gray-50 font-medium">
                             {groupedReportData.map((entry, idx) => (
                                 <tr key={idx} className="hover:bg-gray-50/50">
-                                    <td className="px-3 py-2 sm:px-6 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs text-gray-900">{new Date(entry.date).toLocaleDateString()}</td>
-                                    <td className="px-3 py-2 sm:px-6 sm:py-3 text-[11px] sm:text-xs text-gray-800">{entry.description}</td>
+                                    <td className="px-3 py-2 sm:px-6 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs text-gray-900">{entry.date ? new Date(entry.date).toLocaleDateString() : '-'}</td>
+                                    <td className="px-3 py-2 sm:px-6 sm:py-3 text-[11px] sm:text-xs text-gray-800">{entry.description || '-'}</td>
                                     <td className="px-3 py-2 sm:px-6 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs font-mono text-gray-600">{entry.refNumber || '-'}</td>
                                     <td className="px-3 py-2 sm:px-6 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs font-bold text-red-600 text-right">{entry.debit ? formatCurrency(entry.debit) : ''}</td>
                                     <td className="px-3 py-2 sm:px-6 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs font-bold text-emerald-600 text-right">{entry.credit ? formatCurrency(entry.credit) : ''}</td>
-                                    <td className="px-3 py-2 sm:px-6 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs font-black text-gray-900 text-right">{formatCurrency(Math.abs(entry.balance))} {entry.balance >= 0 ? 'Dr' : 'Cr'}</td>
+                                    <td className="px-3 py-2 sm:px-6 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs font-black text-gray-900 text-right">{formatCurrency(Math.abs(entry.balance || 0))} {(entry.balance || 0) >= 0 ? 'Dr' : 'Cr'}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -537,7 +846,7 @@ const Reports = () => {
                             {reportData.map((t) => (
                                 <tr key={t._id} className="hover:bg-gray-50/50">
                                     <td className="px-3 py-2 sm:px-6 sm:py-4 whitespace-nowrap text-[11px] sm:text-xs text-gray-900">{formatDateTime(t.createdAt)}</td>
-                                    <td className="px-3 py-2 sm:px-6 sm:py-4 whitespace-nowrap text-[11px] sm:text-xs font-bold text-gray-900">{t.customer?.companyName || t.customer?.name || t.vendor?.companyName || t.vendor?.name || 'Unknown'}</td>
+                                    <td className="px-3 py-2 sm:px-6 sm:py-4 whitespace-nowrap text-[11px] sm:text-xs font-bold text-gray-900">{t.party?.companyName || t.party?.name || t.customer?.companyName || t.customer?.name || t.vendor?.companyName || t.vendor?.name || 'Unknown'}</td>
                                     <td className="px-3 py-2 sm:px-6 sm:py-4 whitespace-nowrap text-[11px] sm:text-xs font-bold text-gray-900">{t.item?.name || 'N/A'}</td>
                                     <td className="px-3 py-2 sm:px-6 sm:py-4 whitespace-nowrap text-center text-[11px] sm:text-xs font-black text-purple-600">{t.quantity}</td>
                                     <td className="px-3 py-2 sm:px-6 sm:py-4 whitespace-nowrap text-right text-[11px] sm:text-xs text-gray-900">{formatCurrency(t.rate || 0)}</td>
@@ -640,10 +949,13 @@ const Reports = () => {
                     {(reportType === 'detailed_ledger' || reportType === 'daywise_receivables') && (
                         <div className="w-[300px]">
                             <SearchableSelect
-                                options={customers.map(c => ({ value: c._id, label: c.companyName || c.name }))}
+                                options={parties.map(c => ({ 
+                                    value: c._id, 
+                                    label: c.companyName ? `${c.name} (${c.companyName})` : c.name 
+                                }))}
                                 value={selectedParty}
                                 onChange={(e) => setSelectedParty(e?.target?.value || e)}
-                                placeholder="Search & Select Customer..."
+                                placeholder="Search & Select Party / Customer..."
                             />
                         </div>
                     )}
@@ -678,7 +990,7 @@ const Reports = () => {
                         Export CSV
                     </button>
                     
-                    <button onClick={() => window.print()} disabled={reportData.length === 0} className="whitespace-nowrap bg-blue-50 text-blue-600 border border-blue-200 px-4 py-2.5 rounded-lg text-xs font-black uppercase tracking-wider hover:bg-blue-100 transition-all disabled:opacity-50 disabled:bg-gray-50 disabled:text-gray-400 disabled:border-gray-200 shadow-sm flex items-center gap-2">
+                    <button onClick={handlePrintReport} disabled={reportData.length === 0} className="whitespace-nowrap bg-blue-50 text-blue-600 border border-blue-200 px-4 py-2.5 rounded-lg text-xs font-black uppercase tracking-wider hover:bg-blue-100 transition-all disabled:opacity-50 disabled:bg-gray-50 disabled:text-gray-400 disabled:border-gray-200 shadow-sm flex items-center gap-2">
                         <span>🖨️</span> Print
                     </button>
                     
@@ -745,7 +1057,7 @@ const Reports = () => {
                                     <tr key={order._id} className="hover:bg-gray-50/50">
                                         <td className="px-3 py-2 sm:px-4 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs text-gray-600 font-medium">{new Date(order.orderDate).toLocaleDateString()}</td>
                                         <td className="px-3 py-2 sm:px-4 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs font-bold text-indigo-600">{order.orderNumber}</td>
-                                        <td className="px-3 py-2 sm:px-4 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs font-bold text-gray-800">{order.customer?.companyName || order.customer?.name || 'Unknown'}</td>
+                                        <td className="px-3 py-2 sm:px-4 sm:py-3 whitespace-nowrap text-[11px] sm:text-xs font-bold text-gray-800">{order.party?.companyName || order.party?.name || order.customer?.companyName || order.customer?.name || 'Unknown'}</td>
                                         <td className="px-3 py-2 sm:px-4 sm:py-3 whitespace-nowrap text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-gray-500">
                                             {(order.isEstimation || order.orderNumber?.startsWith('E-')) ? (
                                                 <span className="bg-orange-100 text-orange-700 px-1.5 py-0.5 sm:px-2 sm:py-0.5 rounded mr-2">QUOTATION</span>

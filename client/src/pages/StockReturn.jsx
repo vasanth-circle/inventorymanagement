@@ -769,7 +769,7 @@ const StockReturn = () => {
                                         <tr key={r._id}>
                                             <td className="text-sm font-medium">{new Date(r.createdAt).toLocaleDateString()}</td>
                                             <td>
-                                                <div className="font-bold text-gray-900">{r.customer?.companyName || r.customer?.name || r.vendor?.companyName || r.vendor?.name}</div>
+                                                <div className="font-bold text-gray-900">{r.party?.companyName || r.party?.name || r.customer?.companyName || r.customer?.name || r.vendor?.companyName || r.vendor?.name}</div>
                                                 <div className="text-xs text-gray-500">Ref: {r.referenceOrder}</div>
                                             </td>
                                             <td>

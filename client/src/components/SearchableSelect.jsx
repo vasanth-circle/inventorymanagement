@@ -23,6 +23,8 @@ const SearchableSelect = ({
     className = '',
     name = '',
     allowCreate = false,
+    displayKey,
+    valueKey,
 }) => {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState('');
@@ -48,18 +50,53 @@ const SearchableSelect = ({
         }
     }, [open]);
 
-    const filtered = options.filter(opt =>
+    // Normalize options so that [{ value, label }] or raw objects with valueKey/displayKey both work seamlessly
+    const normalizedOptions = options.map((opt) => {
+        if (!opt) return { value: '', label: '', raw: opt };
+        if (typeof opt !== 'object') return { value: String(opt), label: String(opt), raw: opt };
+
+        let rawVal = valueKey ? opt[valueKey] : (opt.value !== undefined ? opt.value : (opt._id ?? opt.id ?? ''));
+        let val = rawVal;
+        if (rawVal && typeof rawVal === 'object') {
+            val = rawVal._id ?? rawVal.id ?? rawVal.value ?? '';
+        }
+
+        let lbl = '';
+        if (typeof displayKey === 'function') {
+            lbl = displayKey(opt);
+        } else if (typeof displayKey === 'string' && opt[displayKey] !== undefined) {
+            lbl = opt[displayKey];
+        } else {
+            lbl = opt.label ?? opt.name ?? opt.companyName ?? (val && typeof val !== 'object' ? String(val) : '');
+        }
+        return { ...opt, raw: opt, rawVal, value: String(val ?? ''), label: String(lbl ?? '') };
+    });
+
+    const filtered = normalizedOptions.filter(opt =>
         opt.label?.toLowerCase().includes(search.toLowerCase())
     );
 
-    const selectedLabel = options.find(o => String(o.value) === String(value))?.label || value || '';
+    const actualVal = (typeof value === 'object' && value?.target?.value !== undefined) ? value.target.value : (value?._id ?? value ?? '');
+    const selectedLabel = normalizedOptions.find(o => String(o.value) === String(actualVal))?.label || (typeof actualVal === 'string' && actualVal ? actualVal : '');
 
-    const handleSelect = (val) => {
+    const handleSelect = (optionOrVal) => {
         setOpen(false);
         setSearch('');
         if (onChange) {
-            // Support both direct (value) and synthetic event style ({target:{name,value}})
-            onChange({ target: { name, value: val } });
+            const optObj = typeof optionOrVal === 'object' && optionOrVal !== null
+                ? optionOrVal
+                : normalizedOptions.find(o => String(o.value) === String(optionOrVal));
+            const val = optObj?.value !== undefined ? optObj.value : (optionOrVal ?? '');
+            const rawObj = optObj?.rawVal ?? optObj?.raw ?? optObj;
+
+            // Support both direct (val) and synthetic event ({ target: { name, value: val } })
+            const hybrid = Object.assign(new String(val), {
+                target: { name, value: val },
+                value: val,
+                raw: rawObj,
+                item: rawObj
+            });
+            onChange(hybrid);
         }
     };
 
@@ -121,11 +158,11 @@ const SearchableSelect = ({
                             </button>
                         </li>
                         {filtered.length > 0 ? (
-                            filtered.map(opt => (
-                                <li key={opt.value}>
+                            filtered.map((opt, i) => (
+                                <li key={opt.value || i}>
                                     <button
                                         type="button"
-                                        onClick={() => handleSelect(opt.value)}
+                                        onClick={() => handleSelect(opt)}
                                         className={`w-full text-left px-4 py-2 text-sm transition-colors
                                             ${opt.value === value
                                                 ? 'bg-primary-600 text-white font-semibold'

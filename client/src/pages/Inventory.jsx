@@ -82,6 +82,31 @@ const Inventory = () => {
         setFilters(prev => ({ ...prev, page: newPage }));
     };
 
+    const handleAddCustomField = (isEdit = true, defaultKey = '') => {
+        const newField = { id: Math.random().toString(36).substring(2, 9), key: defaultKey, value: '' };
+        if (isEdit) {
+            setEditCustomFields(prev => [...prev, newField]);
+        } else {
+            setCreateCustomFields(prev => [...prev, newField]);
+        }
+    };
+
+    const handleUpdateCustomField = (isEdit = true, id, prop, val) => {
+        if (isEdit) {
+            setEditCustomFields(prev => prev.map(f => f.id === id ? { ...f, [prop]: val } : f));
+        } else {
+            setCreateCustomFields(prev => prev.map(f => f.id === id ? { ...f, [prop]: val } : f));
+        }
+    };
+
+    const handleRemoveCustomField = (isEdit = true, id) => {
+        if (isEdit) {
+            setEditCustomFields(prev => prev.filter(f => f.id !== id));
+        } else {
+            setCreateCustomFields(prev => prev.filter(f => f.id !== id));
+        }
+    };
+
     const handleEdit = (item) => {
         setEditingItem(item);
         const dynamicValues = {};
@@ -90,6 +115,38 @@ const Inventory = () => {
                 dynamicValues[f.name] = item[f.name] !== undefined ? item[f.name] : (item.customFields && item.customFields[f.name] !== undefined ? item.customFields[f.name] : '');
             });
         }
+
+        // Extract custom fields that are NOT part of preset productFields or standard schema fields
+        let rawCustomFields = {};
+        if (item.customFields) {
+            if (item.customFields instanceof Map) {
+                rawCustomFields = Object.fromEntries(item.customFields);
+            } else if (typeof item.customFields === 'object') {
+                rawCustomFields = { ...item.customFields };
+            }
+        }
+
+        const presetKeys = new Set((activePreset?.productFields || []).map(f => f.name));
+        const standardKeys = new Set([
+            'name', 'barcode', 'partNumber', 'hsn', 'sku', 'category', 'quantity', 'damagedQuantity',
+            'minStockThreshold', 'price', 'purchasePrice', 'purchasePriceSqFt', 'location', 'image',
+            'description', 'brand', 'size', 'pcsPerBox', 'sqFtPerPc', 'unitType', 'batchNumber',
+            'expiryDate', 'mfgDate', 'composition', 'schedule', 'tabletsPerStrip', 'stripsPerBox',
+            'rackShelf', 'wireGauge', 'voltageRating', 'material', 'rollLengthMeters', 'packQuantity',
+            'warrantyMonths', 'mrp', 'netWeight', 'casePack', 'isPerishable', 'aisleNumber',
+            'machineType', 'modelNumber', 'serialNumber', 'manufacturer', 'horsePower', 'capacity',
+            'sparePartNo', 'condition', 'color', 'gender', 'shadeNumber', 'finish', '_id', 'tenantId',
+            'createdAt', 'updatedAt', '__v'
+        ]);
+
+        const additionalFields = [];
+        Object.entries(rawCustomFields).forEach(([k, v]) => {
+            if (!presetKeys.has(k) && !standardKeys.has(k) && v !== undefined && v !== null && typeof v !== 'object') {
+                additionalFields.push({ id: Math.random().toString(36).substring(2, 9), key: k, value: String(v) });
+            }
+        });
+        setEditCustomFields(additionalFields);
+
         setEditFormData({
             name: item.name || '',
             barcode: item.barcode || '',
@@ -107,7 +164,6 @@ const Inventory = () => {
             sqFtPerPc: item.sqFtPerPc || '',
             unitType: item.unitType || 'box',
             ...dynamicValues,
-            ...(item.customFields ? (item.customFields instanceof Map ? Object.fromEntries(item.customFields) : item.customFields) : {})
         });
     };
 
@@ -115,12 +171,33 @@ const Inventory = () => {
         e.preventDefault();
         setCreateLoading(true);
         try {
-            await createItem(createFormData);
+            const customFieldsObj = {};
+            if (activePreset?.productFields) {
+                activePreset.productFields.forEach(f => {
+                    if (createFormData[f.name] !== undefined) {
+                        customFieldsObj[f.name] = createFormData[f.name];
+                    }
+                });
+            }
+            createCustomFields.forEach(f => {
+                const k = (f.key || '').trim();
+                if (k) {
+                    customFieldsObj[k] = f.value;
+                }
+            });
+
+            const payload = {
+                ...createFormData,
+                customFields: JSON.stringify(customFieldsObj)
+            };
+
+            await createItem(payload);
             setIsCreateModalOpen(false);
             setCreateFormData({
                 name: '', barcode: '', category: '', price: '', purchasePrice: '', minStockThreshold: '',
                 location: '', description: '', brand: '', partNumber: '', size: '', hsn: '', pcsPerBox: '', sqFtPerPc: '', unitType: 'box'
             });
+            setCreateCustomFields([]);
             toast.success("Item created successfully");
         } catch (error) {
             toast.error("Failed to create item");
@@ -133,8 +210,29 @@ const Inventory = () => {
         e.preventDefault();
         setEditLoading(true);
         try {
-            await updateItem(editingItem._id, editFormData);
+            const customFieldsObj = {};
+            if (activePreset?.productFields) {
+                activePreset.productFields.forEach(f => {
+                    if (editFormData[f.name] !== undefined) {
+                        customFieldsObj[f.name] = editFormData[f.name];
+                    }
+                });
+            }
+            editCustomFields.forEach(f => {
+                const k = (f.key || '').trim();
+                if (k) {
+                    customFieldsObj[k] = f.value;
+                }
+            });
+
+            const payload = {
+                ...editFormData,
+                customFields: JSON.stringify(customFieldsObj)
+            };
+
+            await updateItem(editingItem._id, payload);
             setEditingItem(null);
+            setEditCustomFields([]);
             toast.success("Item updated successfully");
         } catch (error) {
             toast.error("Failed to update item");
@@ -193,40 +291,241 @@ const Inventory = () => {
     }, [filters]);
 
     /**
-     * Renders industry-specific fields dynamically
+     * Renders industry preset custom fields + user-defined item-specific custom fields
      */
-    const renderDynamicFields = (formData, setFormData) => {
-        if (!activePreset?.productFields?.length) return null;
+    const renderCustomFieldsSection = (formData, setFormData, customFieldsList, isEdit) => {
+        const hasPresetFields = activePreset?.productFields?.length > 0;
+        
+        // Suggested quick keys for item custom fields
+        const suggestions = ['Grade', 'Series', 'Material', 'Pattern', 'Origin', 'Warranty', 'Thickness'];
 
         const handleChange = (name, value) => {
             setFormData(prev => ({ ...prev, [name]: value }));
         };
 
+        const handleSuggestionClick = (keyName) => {
+            const emptyFieldIndex = customFieldsList.findIndex(f => !f.key.trim());
+            if (emptyFieldIndex !== -1) {
+                handleUpdateCustomField(isEdit, customFieldsList[emptyFieldIndex].id, 'key', keyName);
+            } else {
+                handleAddCustomField(isEdit, keyName);
+            }
+        };
+
         return (
             <FormSection icon="⚙️" title="Custom Fields" color="#fef2f2">
-                <div className="form-grid-3">
-                    {activePreset.productFields.map((field) => (
-                        <FormField key={field.name} label={field.label} required={field.required}>
-                            {field.type === 'select' ? (
-                                <select 
-                                    value={formData[field.name] || ''} 
-                                    onChange={(e) => handleChange(field.name, e.target.value)}
-                                    required={field.required}
+                {/* 1. Industry Preset Dynamic Fields */}
+                {hasPresetFields && (
+                    <div className="form-grid-3 mb-4">
+                        {activePreset.productFields.map((field) => (
+                            <FormField key={field.name} label={field.label} required={field.required}>
+                                {field.type === 'select' ? (
+                                    <select 
+                                        value={formData[field.name] || ''} 
+                                        onChange={(e) => handleChange(field.name, e.target.value)}
+                                        required={field.required}
+                                    >
+                                        <option value="">Select...</option>
+                                        {field.options?.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                                    </select>
+                                ) : (
+                                    <input
+                                        type={field.type || 'text'}
+                                        value={formData[field.name] || ''}
+                                        onChange={(e) => handleChange(field.name, e.target.value)}
+                                        placeholder={field.placeholder || ''}
+                                        required={field.required}
+                                    />
+                                )}
+                            </FormField>
+                        ))}
+                    </div>
+                )}
+
+                {/* 2. Additional Item-Specific Custom Fields Header & Add Action */}
+                <div className={`pt-4 ${hasPresetFields ? 'border-t border-gray-100' : ''}`}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <span style={{ fontWeight: '700', fontSize: '13px', color: '#1e293b' }}>
+                                    Additional Item Fields
+                                </span>
+                                {customFieldsList.length > 0 && (
+                                    <span style={{ fontSize: '11px', background: '#e0e7ff', color: '#4338ca', padding: '1px 7px', borderRadius: '12px', fontWeight: '700' }}>
+                                        {customFieldsList.length}
+                                    </span>
+                                )}
+                            </div>
+                            <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0 0' }}>
+                                Create custom attributes specific to this item (e.g. Grade, Series, Material, Origin)
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => handleAddCustomField(isEdit)}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                background: '#f8fafc',
+                                border: '1px solid #cbd5e1',
+                                padding: '6px 12px',
+                                borderRadius: '8px',
+                                fontSize: '12px',
+                                fontWeight: '700',
+                                color: '#2563eb',
+                                cursor: 'pointer',
+                                transition: 'all 0.15s ease'
+                            }}
+                            onMouseEnter={(e) => { e.currentTarget.style.background = '#eff6ff'; e.currentTarget.style.borderColor = '#93c5fd'; }}
+                            onMouseLeave={(e) => { e.currentTarget.style.background = '#f8fafc'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
+                        >
+                            <span style={{ fontSize: '14px', lineHeight: 1 }}>+</span> Add Custom Field
+                        </button>
+                    </div>
+
+                    {/* Quick Suggestions Chips */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                        <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '600' }}>Quick add:</span>
+                        {suggestions.map(sug => {
+                            const alreadyAdded = customFieldsList.some(f => f.key.trim().toLowerCase() === sug.toLowerCase());
+                            return (
+                                <button
+                                    key={sug}
+                                    type="button"
+                                    onClick={() => handleSuggestionClick(sug)}
+                                    disabled={alreadyAdded}
+                                    style={{
+                                        fontSize: '11px',
+                                        padding: '2px 8px',
+                                        borderRadius: '6px',
+                                        border: '1px solid',
+                                        borderColor: alreadyAdded ? '#e2e8f0' : '#cbd5e1',
+                                        background: alreadyAdded ? '#f1f5f9' : '#ffffff',
+                                        color: alreadyAdded ? '#94a3b8' : '#475569',
+                                        cursor: alreadyAdded ? 'not-allowed' : 'pointer',
+                                        fontWeight: '500',
+                                        transition: 'all 0.15s ease'
+                                    }}
                                 >
-                                    <option value="">Select...</option>
-                                    {field.options?.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                                </select>
-                            ) : (
-                                <input
-                                    type={field.type || 'text'}
-                                    value={formData[field.name] || ''}
-                                    onChange={(e) => handleChange(field.name, e.target.value)}
-                                    placeholder={field.placeholder || ''}
-                                    required={field.required}
-                                />
-                            )}
-                        </FormField>
-                    ))}
+                                    + {sug}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {/* Custom Fields List */}
+                    {customFieldsList.length === 0 ? (
+                        <div style={{
+                            padding: '16px',
+                            border: '1px dashed #cbd5e1',
+                            borderRadius: '10px',
+                            background: '#f8fafc',
+                            textAlign: 'center',
+                            marginTop: '6px'
+                        }}>
+                            <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '4px' }}>
+                                No specific additional fields added yet.
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => handleAddCustomField(isEdit)}
+                                style={{
+                                    fontSize: '12px',
+                                    color: '#2563eb',
+                                    background: 'none',
+                                    border: 'none',
+                                    fontWeight: '700',
+                                    cursor: 'pointer',
+                                    textDecoration: 'underline'
+                                }}
+                            >
+                                + Click to add a custom field for this item
+                            </button>
+                        </div>
+                    ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
+                            {customFieldsList.map((field) => (
+                                <div
+                                    key={field.id}
+                                    style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: '1fr 1fr 36px',
+                                        gap: '8px',
+                                        alignItems: 'center',
+                                        background: '#ffffff',
+                                        padding: '8px 10px',
+                                        border: '1px solid #e2e8f0',
+                                        borderRadius: '8px'
+                                    }}
+                                >
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '10px', fontWeight: '700', color: '#64748b', textTransform: 'uppercase', marginBottom: '2px' }}>
+                                            Field Name
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={field.key}
+                                            onChange={(e) => handleUpdateCustomField(isEdit, field.id, 'key', e.target.value)}
+                                            placeholder="e.g. Grade, Series"
+                                            style={{
+                                                width: '100%',
+                                                padding: '6px 10px',
+                                                border: '1px solid #cbd5e1',
+                                                borderRadius: '6px',
+                                                fontSize: '13px',
+                                                fontWeight: '600',
+                                                outline: 'none',
+                                                boxSizing: 'border-box'
+                                            }}
+                                            required
+                                        />
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '10px', fontWeight: '700', color: '#64748b', textTransform: 'uppercase', marginBottom: '2px' }}>
+                                            Value
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={field.value}
+                                            onChange={(e) => handleUpdateCustomField(isEdit, field.id, 'value', e.target.value)}
+                                            placeholder="e.g. AAA Premium, Glazed"
+                                            style={{
+                                                width: '100%',
+                                                padding: '6px 10px',
+                                                border: '1px solid #cbd5e1',
+                                                borderRadius: '6px',
+                                                fontSize: '13px',
+                                                outline: 'none',
+                                                boxSizing: 'border-box'
+                                            }}
+                                        />
+                                    </div>
+                                    <div style={{ paddingTop: '16px', display: 'flex', justifyContent: 'center' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemoveCustomField(isEdit, field.id)}
+                                            style={{
+                                                background: 'none',
+                                                border: 'none',
+                                                color: '#ef4444',
+                                                cursor: 'pointer',
+                                                padding: '4px',
+                                                borderRadius: '6px',
+                                                fontSize: '14px',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center'
+                                            }}
+                                            title="Remove Field"
+                                        >
+                                            🗑️
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
                 </div>
             </FormSection>
         );
@@ -394,6 +693,18 @@ const Inventory = () => {
                                                                 ⚖️ {item.netWeight}
                                                             </span>
                                                         )}
+
+                                                        {/* Additional Custom Fields Badges */}
+                                                        {item.customFields && (() => {
+                                                            const cf = item.customFields instanceof Map ? Object.fromEntries(item.customFields) : (typeof item.customFields === 'object' ? item.customFields : {});
+                                                            const presetKeys = new Set((activePreset?.productFields || []).map(f => f.name));
+                                                            const entries = Object.entries(cf).filter(([k, v]) => !presetKeys.has(k) && v !== undefined && v !== '' && typeof v !== 'object');
+                                                            return entries.map(([k, v]) => (
+                                                                <span key={k} className="badge badge-purple" title={`${k}: ${v}`}>
+                                                                    {k}: {String(v)}
+                                                                </span>
+                                                            ));
+                                                        })()}
                                                     </div>
                                                 </div>
                                             </div>
@@ -517,7 +828,7 @@ const Inventory = () => {
                         </div>
                     </FormSection>
 
-                    {renderDynamicFields(createFormData, setCreateFormData)}
+                    {renderCustomFieldsSection(createFormData, setCreateFormData, createCustomFields, false)}
                 </form>
             </Drawer>
 
@@ -594,7 +905,7 @@ const Inventory = () => {
                         </div>
                     </FormSection>
 
-                    {renderDynamicFields(editFormData, setEditFormData)}
+                    {renderCustomFieldsSection(editFormData, setEditFormData, editCustomFields, true)}
                 </form>
             </Drawer>
         </div>

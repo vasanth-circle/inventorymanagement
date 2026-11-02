@@ -400,12 +400,13 @@ export const getSalesOrder = async (req, res, next) => {
 export const createSalesOrder = async (req, res, next) => {
     try {
         const { 
-            party, items, orderDate, expectedShipmentDate, 
+            party, customer, items, orderDate, expectedShipmentDate, 
             notes, terms, isEstimation, status,
             loadingCharges, transportCharges, unloadingCharges, oldBalance, advanceAmount, taxAmount,
             siteName, siteAddress, discountAmount, roundOffAmount,
             partyType, referredBy
         } = req.body;
+        const effectiveParty = party || customer;
 
         // ── Items Validation ──
         if (!items || !Array.isArray(items) || items.length === 0) {
@@ -449,7 +450,7 @@ export const createSalesOrder = async (req, res, next) => {
 
             const recentOrders = await SalesOrder.find({
                 tenantId: req.tenantId,
-                party,
+                party: effectiveParty,
                 user: req.user._id,
                 isEstimation: false,
                 createdAt: { $gte: fifteenSecondsAgo }
@@ -479,7 +480,7 @@ export const createSalesOrder = async (req, res, next) => {
             });
             const newInvoiceAmount = itemsTotal + (Number(loadingCharges) || 0) + (Number(unloadingCharges) || 0) + (Number(transportCharges) || 0) + (Number(taxAmount) || 0) + (Number(oldBalance) || 0) - (Number(discountAmount) || 0) - (Number(advanceAmount) || 0);
             
-            const passed = await validatePartyCreditLock(req, res, party, newInvoiceAmount);
+            const passed = await validatePartyCreditLock(req, res, effectiveParty, newInvoiceAmount);
             if (!passed) return; // Error already sent inside helper
         }
 
@@ -495,7 +496,7 @@ export const createSalesOrder = async (req, res, next) => {
             try {
                 order = await SalesOrder.create({
                     orderNumber,
-                    party,
+                    party: effectiveParty,
                     items,
                     orderDate,
                     expectedShipmentDate,
@@ -622,12 +623,13 @@ export const updateSOStatus = async (req, res, next) => {
 export const updateSalesOrder = async (req, res, next) => {
     try {
         const { 
-            party, items, orderDate, expectedShipmentDate, 
+            party, customer, items, orderDate, expectedShipmentDate, 
             notes, terms, isEstimation, status,
             loadingCharges, transportCharges, unloadingCharges, oldBalance, advanceAmount, taxAmount,
             siteName, siteAddress, discountAmount, roundOffAmount,
             partyType, referredBy
         } = req.body;
+        const effectiveParty = party || customer;
 
         // ── Items Validation ──
         if (!items || !Array.isArray(items) || items.length === 0) {
@@ -663,7 +665,7 @@ export const updateSalesOrder = async (req, res, next) => {
         }
 
         // Update fields
-        if (party) order.party = party;
+        if (effectiveParty) order.party = effectiveParty;
         if (items) order.items = items;
         if (orderDate) order.orderDate = orderDate;
         if (expectedShipmentDate) order.expectedShipmentDate = expectedShipmentDate;

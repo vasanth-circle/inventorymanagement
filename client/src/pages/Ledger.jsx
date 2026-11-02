@@ -25,10 +25,10 @@ const Ledger = () => {
         const fetchAllParties = async () => {
             try {
                 const response = await api('/parties?limit=5000');
-                const fetchedParties = (response.data.data?.partys || response.data.partys || []).map(p => ({
+                const fetchedParties = (response.data.data?.partys || response.data.data?.parties || response.data.partys || response.data.parties || []).map(p => ({
                     ...p,
-                    displayName: p.companyName || p.name,
-                    label: p.companyName || p.name
+                    displayName: p.companyName ? `${p.name} (${p.companyName})` : p.name,
+                    label: p.companyName ? `${p.name} (${p.companyName})` : p.name
                 })).sort((a, b) => a.displayName.localeCompare(b.displayName));
                 
                 setParties(fetchedParties);

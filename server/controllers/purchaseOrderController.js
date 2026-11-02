@@ -112,7 +112,10 @@ export const getPurchaseOrders = async (req, res, next) => {
 
         if (search) {
             const partyMatch = await Party.find({
-                name: { $regex: search, $options: 'i' },
+                $or: [
+                    { name: { $regex: search, $options: 'i' } },
+                    { companyName: { $regex: search, $options: 'i' } }
+                ],
                 ...tenantQuery(req)
             }).select('_id');
             const partyIds = partyMatch.map(v => v._id);
@@ -132,11 +135,13 @@ export const getPurchaseOrders = async (req, res, next) => {
             }
         }
 
+        const sortField = (sortBy === 'vendor' || sortBy === 'party') ? 'party' : sortBy;
+
         const orders = await PurchaseOrder.find(query)
             .populate('party', 'name companyName gstin address phone email')
             .populate('items.item', 'name sku barcode size brand unitType pcsPerBox sqFtPerPc')
             .populate({ path: 'user', model: User, select: 'name' })
-            .sort({ [sortBy]: sortOrder === 'asc' ? 1 : -1 })
+            .sort({ [sortField]: sortOrder === 'asc' ? 1 : -1 })
             .limit(limit * 1)
             .skip((page - 1) * limit);
 
@@ -180,20 +185,22 @@ export const getPurchaseOrder = async (req, res, next) => {
 // @access  Private
 export const createPurchaseOrder = async (req, res, next) => {
     try {
-        const { party, items, orderDate, expectedDeliveryDate, notes, partyBillNumber, billDate, taxRate, taxType, totalAmount, roundOffAmount } = req.body;
+        const { party, vendor, items, orderDate, expectedDeliveryDate, notes, partyBillNumber, vendorBillNumber, billDate, taxRate, taxType, totalAmount, roundOffAmount } = req.body;
+        const effectiveParty = party || vendor;
+        const effectiveBillNumber = partyBillNumber || vendorBillNumber;
 
-        if (!partyBillNumber) {
+        if (!effectiveBillNumber) {
             return sendError(res, 400, 'Party Bill Number is required');
         }
 
         const existingPO = await PurchaseOrder.findOne({
-            party,
-            partyBillNumber,
+            party: effectiveParty,
+            partyBillNumber: effectiveBillNumber,
             ...tenantQuery(req)
         });
 
         if (existingPO) {
-            return sendError(res, 400, `A Purchase Order with Party Bill Number '${partyBillNumber}' already exists for this party.`);
+            return sendError(res, 400, `A Purchase Order with Party Bill Number '${effectiveBillNumber}' already exists for this party.`);
         }
 
         const setting = await Setting.findOne({ tenantId: req.tenantId });
@@ -220,8 +227,8 @@ export const createPurchaseOrder = async (req, res, next) => {
             try {
                 order = await PurchaseOrder.create({
                     orderNumber,
-                    party,
-                    partyBillNumber,
+                    party: effectiveParty,
+                    partyBillNumber: effectiveBillNumber,
                     billDate,
                     items,
                     taxRate,
@@ -345,12 +352,14 @@ export const updatePurchaseOrder = async (req, res, next) => {
             await revertPurchaseOrder(order._id, order.party, req.tenantId, order.orderNumber);
         }
 
-        const { party, items, notes, partyBillNumber, billDate, taxRate, taxType, taxAmount, totalAmount, roundOffAmount } = req.body;
+        const { party, vendor, items, notes, partyBillNumber, vendorBillNumber, billDate, taxRate, taxType, taxAmount, totalAmount, roundOffAmount } = req.body;
+        const effectiveParty = party || vendor;
+        const effectiveBillNumber = partyBillNumber || vendorBillNumber;
 
-        order.party = party;
-        order.items = items;
-        order.notes = notes;
-        order.partyBillNumber = partyBillNumber;
+        if (effectiveParty) order.party = effectiveParty;
+        if (items) order.items = items;
+        if (notes !== undefined) order.notes = notes;
+        if (effectiveBillNumber) order.partyBillNumber = effectiveBillNumber;
         order.billDate = billDate;
         order.taxRate = taxRate;
         order.taxType = taxType;
@@ -564,7 +573,8 @@ export const approvePurchaseOrder = async (req, res, next) => {
 // @access  Private
 export const receivePurchaseOrder = async (req, res, next) => {
     try {
-        const { receivedItems, partyBillNumber } = req.body; 
+        const { receivedItems, partyBillNumber, vendorBillNumber } = req.body; 
+        const effectiveBillNumber = partyBillNumber || vendorBillNumber; 
         const order = await PurchaseOrder.findOne({ _id: req.params.id, ...tenantQuery(req) });
 
         if (!order) {
@@ -645,8 +655,8 @@ export const receivePurchaseOrder = async (req, res, next) => {
             }
         }
 
-        if (partyBillNumber) {
-            order.partyBillNumber = partyBillNumber;
+        if (effectiveBillNumber) {
+            order.partyBillNumber = effectiveBillNumber;
         }
 
         order.status = 'received';

@@ -541,7 +541,7 @@ const DispatchManagement = () => {
                     
                     <div class="info-grid">
                         <div>
-                            <div><span class="info-label">Customer:</span> ${(order.customer?.companyName || order.customer?.name || '').toUpperCase()}</div>
+                            <div><span class="info-label">Customer:</span> ${(order.party?.companyName || order.party?.name || order.customer?.companyName || order.customer?.name || '').toUpperCase()}</div>
                             <div><span class="info-label">Order No:</span> ${order.orderNumber}</div>
                         </div>
                         <div style="text-align: right;">
@@ -651,7 +651,7 @@ const DispatchManagement = () => {
     // 1. Pending Shipments
     const filteredOrders = orders.filter(order => {
         const q = pendingSearch.toLowerCase();
-        const cName = (order.customer?.companyName || order.customer?.name || '').toLowerCase();
+        const cName = (order.party?.companyName || order.party?.name || order.customer?.companyName || order.customer?.name || '').toLowerCase();
         const oNum = (order.orderNumber || '').toLowerCase();
         const matchSearch = cName.includes(q) || oNum.includes(q);
         const matchUser = !userFilter || order.user?._id === userFilter || order.user === userFilter;
@@ -669,7 +669,7 @@ const DispatchManagement = () => {
         const query = loadingSearch.toLowerCase();
         const dispatchNum = d.dispatchNumber?.toLowerCase() || '';
         const orderNum = d.order?.orderNumber?.toLowerCase() || '';
-        const custName = (d.order?.customer?.companyName || d.order?.customer?.name || '').toLowerCase();
+        const custName = (d.order?.party?.companyName || d.order?.party?.name || d.order?.customer?.companyName || d.order?.customer?.name || '').toLowerCase();
         return dispatchNum.includes(query) || orderNum.includes(query) || custName.includes(query);
     });
     const paginatedLoadingDispatches = filteredLoadingDispatches.slice((loadingPage - 1) * ITEMS_PER_PAGE, loadingPage * ITEMS_PER_PAGE);
@@ -685,7 +685,7 @@ const DispatchManagement = () => {
         const orderNum = dh.order?.orderNumber?.toLowerCase() || '';
         const vehicleNum = dh.vehicleNumber?.toLowerCase() || '';
         const driverPh = dh.driverPhone?.toLowerCase() || '';
-        const custName = (dh.order?.customer?.companyName || dh.order?.customer?.name || '').toLowerCase();
+        const custName = (dh.order?.party?.companyName || dh.order?.party?.name || dh.order?.customer?.companyName || dh.order?.customer?.name || '').toLowerCase();
         
         return dispatchNum.includes(query) || 
                orderNum.includes(query) || 
@@ -791,7 +791,7 @@ const DispatchManagement = () => {
                                                 </div>
                                                 <div className="overflow-hidden flex-1">
                                                     <p className="text-xs text-gray-500 font-medium">Customer</p>
-                                                    <p className="font-medium text-gray-900 truncate text-sm">{order.customer?.companyName || order.customer?.name}</p>
+                                                    <p className="font-medium text-gray-900 truncate text-sm">{order.party?.companyName || order.party?.name || order.customer?.companyName || order.customer?.name || 'Unknown'}</p>
                                                 </div>
                                                 <div className="overflow-hidden text-right">
                                                     <p className="text-xs text-gray-500 font-medium">Sales Person</p>
@@ -929,7 +929,7 @@ const DispatchManagement = () => {
                                             <div>
                                                 <span className="text-gray-400 font-medium block uppercase text-[9px] tracking-wider">Customer / Client</span>
                                                 <span className="font-bold text-gray-900 block mt-0.5 truncate">
-                                                    {dh.order?.customer?.companyName || dh.order?.customer?.name || 'Walk-in Customer'}
+                                                    {dh.order?.party?.companyName || dh.order?.party?.name || dh.order?.customer?.companyName || dh.order?.customer?.name || 'Walk-in Customer'}
                                                 </span>
                                             </div>
                                             <div>
@@ -1099,7 +1099,7 @@ const DispatchManagement = () => {
                                             <div>
                                                 <span className="text-gray-400 font-medium block uppercase text-[9px] tracking-wider">Customer / Client</span>
                                                 <span className="font-bold text-gray-900 block mt-0.5 truncate">
-                                                    {dh.order?.customer?.companyName || dh.order?.customer?.name || 'Walk-in Customer'}
+                                                    {dh.order?.party?.companyName || dh.order?.party?.name || dh.order?.customer?.companyName || dh.order?.customer?.name || 'Walk-in Customer'}
                                                 </span>
                                             </div>
                                             <div>
@@ -1223,7 +1223,7 @@ const DispatchManagement = () => {
                         <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center bg-white sm:rounded-t-2xl z-10 shrink-0">
                             <div>
                                 <h2 className="text-lg font-semibold text-gray-900">Request Dispatch</h2>
-                                <p className="text-xs text-gray-500 mt-1">{selectedOrder?.orderNumber} • {selectedOrder?.customer?.name}</p>
+                                <p className="text-xs text-gray-500 mt-1">{selectedOrder?.orderNumber} • {selectedOrder?.party?.companyName || selectedOrder?.party?.name || selectedOrder?.customer?.companyName || selectedOrder?.customer?.name}</p>
                             </div>
                             <button onClick={() => setIsRequestModalOpen(false)} className="text-gray-400 hover:text-gray-600 transition-colors p-2 -mr-2">
                                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
@@ -1438,7 +1438,7 @@ const DispatchManagement = () => {
                         <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center bg-white sm:rounded-t-2xl z-10 shrink-0">
                             <div>
                                 <h2 className="text-lg font-semibold text-gray-900">Dispatch History</h2>
-                                <p className="text-xs text-gray-500 mt-1">{orderDetails.orderNumber} • {orderDetails.customer?.name}</p>
+                                <p className="text-xs text-gray-500 mt-1">{orderDetails.orderNumber} • {orderDetails.party?.companyName || orderDetails.party?.name || orderDetails.customer?.companyName || orderDetails.customer?.name}</p>
                             </div>
                             <div className="flex items-center gap-2">
                                 <button

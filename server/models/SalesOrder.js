@@ -144,6 +144,13 @@ const salesOrderSchema = new mongoose.Schema({
     referredBy: { type: String, default: '', trim: true },
 }, {
     timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+});
+
+// Backward compatibility: virtual 'customer' that resolves to 'party'
+salesOrderSchema.virtual('customer').get(function () {
+    return this.party;
 });
 
 // Calculate line item totals before saving

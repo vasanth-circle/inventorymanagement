@@ -158,6 +158,20 @@ export const createItem = async (req, res, next) => {
             } catch (e) {
                 return sendError(res, 400, 'Invalid custom fields format');
             }
+        } else if (!itemData.customFields || typeof itemData.customFields !== 'object') {
+            const extracted = {};
+            let hasExtracted = false;
+            Object.keys(req.body).forEach(k => {
+                const match = k.match(/^customFields\[(.*)\]$/);
+                if (match) {
+                    extracted[match[1]] = req.body[k];
+                    hasExtracted = true;
+                    delete itemData[k];
+                }
+            });
+            if (hasExtracted) {
+                itemData.customFields = extracted;
+            }
         }
 
         if (req.file) {
@@ -206,6 +220,20 @@ export const updateItem = async (req, res, next) => {
                 updateData.customFields = JSON.parse(updateData.customFields);
             } catch (e) {
                 return sendError(res, 400, 'Invalid custom fields format');
+            }
+        } else if (!updateData.customFields || typeof updateData.customFields !== 'object') {
+            const extracted = {};
+            let hasExtracted = false;
+            Object.keys(req.body).forEach(k => {
+                const match = k.match(/^customFields\[(.*)\]$/);
+                if (match) {
+                    extracted[match[1]] = req.body[k];
+                    hasExtracted = true;
+                    delete updateData[k];
+                }
+            });
+            if (hasExtracted) {
+                updateData.customFields = extracted;
             }
         }
 
@@ -269,13 +297,13 @@ export const getItemHistory = async (req, res, next) => {
         const purchases = await PurchaseOrder.find({ 
             'items.item': itemId,
             ...tenantQuery(req) 
-        }).populate('vendor', 'name companyName').sort({ orderDate: -1 });
+        }).populate('party', 'name companyName').populate('vendor', 'name companyName').sort({ orderDate: -1 });
 
         // Fetch sales containing this item
         const sales = await SalesOrder.find({ 
             'items.item': itemId,
             ...tenantQuery(req) 
-        }).populate('customer', 'name companyName').sort({ orderDate: -1 });
+        }).populate('party', 'name companyName').populate('customer', 'name companyName').sort({ orderDate: -1 });
 
         const history = {
             purchases: purchases.map(po => {
@@ -283,8 +311,8 @@ export const getItemHistory = async (req, res, next) => {
                 return {
                     id: po._id,
                     date: po.orderDate,
-                    billNumber: po.vendorBillNumber || po.orderNumber,
-                    partyName: po.vendor?.companyName || po.vendor?.name || 'Unknown',
+                    billNumber: po.partyBillNumber || po.vendorBillNumber || po.orderNumber,
+                    partyName: po.party?.companyName || po.party?.name || po.vendor?.companyName || po.vendor?.name || 'Unknown',
                     quantity: itemData ? itemData.quantity : 0,
                     rate: itemData ? itemData.price : 0,
                 };
@@ -295,7 +323,7 @@ export const getItemHistory = async (req, res, next) => {
                     id: so._id,
                     date: so.orderDate,
                     billNumber: so.orderNumber,
-                    partyName: so.customer?.companyName || so.customer?.name || 'Unknown',
+                    partyName: so.party?.companyName || so.party?.name || so.customer?.companyName || so.customer?.name || 'Unknown',
                     quantity: itemData ? itemData.quantity : 0,
                     rate: itemData ? itemData.price : 0,
                 };

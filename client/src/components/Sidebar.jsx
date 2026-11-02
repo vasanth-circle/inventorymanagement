@@ -249,12 +249,12 @@ const Sidebar = ({ isOpen, onClose }) => {
         <>
             {/* Overlay */}
             <div
-                className={`fixed inset-0 z-40 lg:hidden transition-all duration-300 ${isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
+                className={`fixed inset-0 z-40 lg:hidden transition-all duration-300 print:hidden ${isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
                 style={{ background: isDark ? 'rgba(15,23,42,0.7)' : 'rgba(15,23,42,0.4)', backdropFilter: 'blur(4px)' }}
                 onClick={onClose}
             />
 
-            <aside className={`fixed inset-y-0 left-0 z-50 lg:static lg:flex lg:flex-col transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+            <aside className={`fixed inset-y-0 left-0 z-50 lg:static lg:flex lg:flex-col transition-all duration-300 ease-[cubic-bezier(0.2,0,0,1)] print:hidden ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
                 style={{
                     width: isOpen ? '260px' : '0px',
                     minWidth: isOpen ? '260px' : '0px',

@@ -127,6 +127,16 @@ const purchaseOrderSchema = new mongoose.Schema({
     }
 }, {
     timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+});
+
+// Backward compatibility: virtual 'vendor' and 'vendorBillNumber' that resolve to 'party' and 'partyBillNumber'
+purchaseOrderSchema.virtual('vendor').get(function () {
+    return this.party;
+});
+purchaseOrderSchema.virtual('vendorBillNumber').get(function () {
+    return this.partyBillNumber;
 });
 
 purchaseOrderSchema.pre('validate', function (next) {

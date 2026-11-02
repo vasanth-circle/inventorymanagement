@@ -299,6 +299,32 @@ const CustomTooltip = ({ active, payload, label }) => {
     );
 };
 
+// Custom Floating Tooltip for Category Donut Chart
+const CategoryPieTooltip = ({ active, payload }) => {
+    if (!active || !payload?.length) return null;
+    const p = payload[0];
+    const item = p.payload || {};
+    const color = p.payload?.fill || p.color || '#6366f1';
+    return (
+        <div className="bg-white dark:bg-[#1e1f20] rounded-xl shadow-xl border border-gray-200 dark:border-[#444746] p-2.5 text-xs z-50 pointer-events-none min-w-[140px]">
+            <div className="flex items-center gap-2 mb-1.5 border-b border-gray-100 dark:border-[#444746] pb-1.5">
+                <div className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm" style={{ background: color }} />
+                <span className="font-bold text-[#1f1f1f] dark:text-[#f1f3f4] truncate max-w-[130px]">{p.name}</span>
+            </div>
+            <div className="flex justify-between items-center gap-4 py-0.5">
+                <span className="text-gray-500 dark:text-gray-400 font-medium">Stock:</span>
+                <span className="font-bold text-[#1f1f1f] dark:text-[#f1f3f4]">{p.value?.toLocaleString()} units</span>
+            </div>
+            {item.count !== undefined && (
+                <div className="flex justify-between items-center gap-4 py-0.5">
+                    <span className="text-gray-500 dark:text-gray-400 font-medium">Items:</span>
+                    <span className="font-semibold text-gray-600 dark:text-gray-300">{item.count} items</span>
+                </div>
+            )}
+        </div>
+    );
+};
+
 // ─── Alert Banner ────────────────────────────────────────────────────────────
 const AlertBadge = ({ alert, onDismiss }) => {
     const cfg = {
@@ -416,6 +442,7 @@ const Dashboard = () => {
     const [salesFilter, setSalesFilter] = useState({ startDate: '', endDate: '' });
     const [oldStats, setOldStats] = useState(null);
     const [trendData, setTrendData] = useState([]);
+    const [activeCategory, setActiveCategory] = useState(null);
 
     // Customization Drawer State
     const [isCustomizeOpen, setIsCustomizeOpen] = useState(false);
@@ -1003,28 +1030,35 @@ const Dashboard = () => {
                         ) : (
                             <div className="flex flex-col sm:flex-row items-center gap-4 h-[240px]">
                                 <div className="w-full sm:w-52 h-[220px] relative flex items-center justify-center">
-                                    <ResponsiveContainer width="100%" height="100%">
-                                        <PieChart>
-                                            <Pie 
-                                                data={data.categoryDistribution} 
-                                                dataKey="totalQty" 
-                                                nameKey="name" 
-                                                cx="50%" 
-                                                cy="50%" 
-                                                innerRadius={50} 
-                                                outerRadius={80} 
-                                                paddingAngle={4}
-                                            >
-                                                {data.categoryDistribution.map((_, i) => (
-                                                    <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-                                                ))}
-                                            </Pie>
-                                            <Tooltip formatter={(v) => [`${v?.toLocaleString()} units`, 'Stock']} />
-                                        </PieChart>
-                                    </ResponsiveContainer>
-                                    <div className="absolute text-center pointer-events-none">
+                                    <div className={`absolute text-center pointer-events-none z-0 transition-opacity duration-200 ${activeCategory ? 'opacity-0' : 'opacity-100'}`}>
                                         <span className="text-xs font-black text-gray-400 uppercase">Categories</span>
                                         <p className="text-base font-black text-gray-800 dark:text-gray-100">{data.categoryDistribution.length}</p>
+                                    </div>
+                                    <div className="w-full h-full relative z-10">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <PieChart>
+                                                <Pie 
+                                                    data={data.categoryDistribution} 
+                                                    dataKey="totalQty" 
+                                                    nameKey="name" 
+                                                    cx="50%" 
+                                                    cy="50%" 
+                                                    innerRadius={50} 
+                                                    outerRadius={80} 
+                                                    paddingAngle={4}
+                                                    onMouseEnter={(_, idx) => setActiveCategory(data.categoryDistribution[idx])}
+                                                    onMouseLeave={() => setActiveCategory(null)}
+                                                >
+                                                    {data.categoryDistribution.map((_, i) => (
+                                                        <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                                                    ))}
+                                                </Pie>
+                                                <Tooltip 
+                                                    content={<CategoryPieTooltip />} 
+                                                    wrapperStyle={{ zIndex: 1000, pointerEvents: 'none' }}
+                                                />
+                                            </PieChart>
+                                        </ResponsiveContainer>
                                     </div>
                                 </div>
                                 <div className="flex-1 space-y-2 overflow-y-auto max-h-[220px] w-full pr-1">

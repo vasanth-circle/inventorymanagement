@@ -393,7 +393,7 @@ const buildVendorPaymentsHtml = ({ payments, from, to, settings }) => {
     const rows = payments.map((o, i) => `<tr>
 <td>${i + 1}</td>
 <td>${fmtDate(o.date)}</td>
-<td>${escHtml(o.vendor?.companyName || o.vendor?.name || '-')}</td>
+<td>${escHtml(o.party?.companyName || o.party?.name || o.vendor?.companyName || o.vendor?.name || '-')}</td>
 <td style="text-transform:uppercase">${escHtml(o.paymentMode || '-')}</td>
 <td>${escHtml(o.notes || o.refNumber || '-')}</td>
 <td class="r">${fmt(o.debit)}</td>
@@ -454,7 +454,7 @@ const buildCustomerReceiptsHtml = ({ receipts, from, to, settings }) => {
     const rows = receipts.map((o, i) => `<tr>
 <td>${i + 1}</td>
 <td>${fmtDate(o.date)}</td>
-<td>${escHtml(o.customer?.companyName || o.customer?.name || '-')}</td>
+<td>${escHtml(o.party?.companyName || o.party?.name || o.customer?.companyName || o.customer?.name || '-')}</td>
 <td style="text-transform:uppercase">${escHtml(o.paymentMode || '-')}</td>
 <td>${escHtml(o.notes || o.refNumber || '-')}</td>
 <td class="r">${fmt(o.credit)}</td>
@@ -521,11 +521,11 @@ const buildPurchaseHtml = ({ orders, from, to, settings }) => {
     const rows = orders.map((o, i) => `<tr>
 <td>${i + 1}</td>
 <td>${fmtDate(o.orderDate)}</td>
-<td>${escHtml(o.vendorBillNumber || '-')}</td>
+<td>${escHtml(o.partyBillNumber || o.vendorBillNumber || '-')}</td>
 <td>${fmtDate(o.billDate || o.orderDate)}</td>
 <td>Credit</td>
 <td>Purchase</td>
-<td>${escHtml(o.vendor?.name || '-')}</td>
+<td>${escHtml(o.party?.companyName || o.party?.name || o.vendor?.companyName || o.vendor?.name || '-')}</td>
 <td class="r">${fmt(o.totalAmount)}</td>
 </tr>`).join('');
 
@@ -1335,11 +1335,11 @@ const PurchaseReport = ({ settings }) => {
                                     <tr key={row._id} className="hover:bg-amber-50 transition-colors">
                                         <td className="px-4 py-2.5 text-gray-500 text-xs">{i + 1}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs whitespace-nowrap">{fmtDate(row.orderDate)}</td>
-                                        <td className="px-4 py-2.5 font-mono text-gray-800 text-xs">{row.vendorBillNumber || '-'}</td>
+                                        <td className="px-4 py-2.5 font-mono text-gray-800 text-xs">{row.partyBillNumber || row.vendorBillNumber || '-'}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs whitespace-nowrap">{fmtDate(row.billDate || row.orderDate)}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs">Credit</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs">Purchase</td>
-                                        <td className="px-4 py-2.5 font-semibold text-gray-800 text-sm">{row.vendor?.name}</td>
+                                        <td className="px-4 py-2.5 font-semibold text-gray-800 text-sm">{row.party?.companyName || row.party?.name || row.vendor?.companyName || row.vendor?.name || '-'}</td>
                                         <td className="px-4 py-2.5 text-right font-bold text-gray-900 text-sm">{'\u20B9'}{fmt(row.totalAmount)}</td>
                                     </tr>
                                 ))}
@@ -1438,7 +1438,7 @@ const VendorPaymentsReport = ({ settings }) => {
                                     <tr key={row._id} className="hover:bg-emerald-50/50 transition-colors">
                                         <td className="px-4 py-2.5 text-gray-500 text-xs">{i + 1}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs whitespace-nowrap">{fmtDate(row.date)}</td>
-                                        <td className="px-4 py-2.5 font-semibold text-gray-800 text-sm">{row.vendor?.companyName || row.vendor?.name}</td>
+                                        <td className="px-4 py-2.5 font-semibold text-gray-800 text-sm">{row.party?.companyName || row.party?.name || row.vendor?.companyName || row.vendor?.name || '-'}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs uppercase">{row.paymentMode}</td>
                                         <td className="px-4 py-2.5 text-gray-500 text-xs">{row.notes || row.refNumber || '-'}</td>
                                         <td className="px-4 py-2.5 text-right font-bold text-gray-900 text-sm text-emerald-700">{'\u20B9'}{fmt(row.debit)}</td>
@@ -1540,7 +1540,7 @@ const CustomerReceiptsReport = ({ settings }) => {
                                     <tr key={row._id} className="hover:bg-cyan-50/50 transition-colors">
                                         <td className="px-4 py-2.5 text-gray-500 text-xs">{i + 1}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs whitespace-nowrap">{fmtDate(row.date)}</td>
-                                        <td className="px-4 py-2.5 font-semibold text-gray-800 text-sm">{row.customer?.companyName || row.customer?.name}</td>
+                                        <td className="px-4 py-2.5 font-semibold text-gray-800 text-sm">{row.party?.companyName || row.party?.name || row.customer?.companyName || row.customer?.name || '-'}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs uppercase">{row.paymentMode}</td>
                                         <td className="px-4 py-2.5 text-gray-500 text-xs">{row.notes || row.refNumber || '-'}</td>
                                         <td className="px-4 py-2.5 text-right font-bold text-gray-900 text-sm text-cyan-700">{'\u20B9'}{fmt(row.credit)}</td>
@@ -1572,8 +1572,8 @@ const buildSalesByCustomerTypeHtml = ({ orders, from, to, customerType, settings
 <td>${i + 1}</td>
 <td>${fmtDate(o.orderDate)}</td>
 <td>${escHtml(o.orderNumber || '-')}</td>
-<td>${escHtml(o.customer?.companyName || o.customer?.name || '-')}</td>
-<td>${escHtml(o.customerType || '-')}</td>
+<td>${escHtml(o.party?.companyName || o.party?.name || o.customer?.companyName || o.customer?.name || '-')}</td>
+<td>${escHtml(o.partyType || o.customerType || '-')}</td>
 <td class="r">${fmt(o.totalAmount)}</td>
 </tr>`).join('');
 
@@ -1664,7 +1664,7 @@ const SalesByCustomerTypeReport = ({ settings }) => {
             // Filter by selected type, exclude estimations/cancelled, AND apply date filters
             const filteredSales = allSales.filter(o => {
                 if (o.isEstimation || o.status === 'cancelled' || o.status === 'void') return false;
-                if (selectedType && o.customerType !== selectedType) return false;
+                if (selectedType && (o.partyType || o.customerType) !== selectedType) return false;
                 
                 let matchDate = true;
                 if (from || to) {
@@ -1755,8 +1755,8 @@ const SalesByCustomerTypeReport = ({ settings }) => {
                                         <td className="px-4 py-2.5 text-gray-500 text-xs">{i + 1}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs whitespace-nowrap">{fmtDate(row.orderDate)}</td>
                                         <td className="px-4 py-2.5 text-gray-800 text-xs">{row.orderNumber || '-'}</td>
-                                        <td className="px-4 py-2.5 font-semibold text-gray-800 text-sm">{row.customer?.companyName || row.customer?.name || '-'}</td>
-                                        <td className="px-4 py-2.5 text-gray-600 text-xs">{row.customerType || '-'}</td>
+                                        <td className="px-4 py-2.5 font-semibold text-gray-800 text-sm">{row.party?.companyName || row.party?.name || row.customer?.companyName || row.customer?.name || '-'}</td>
+                                        <td className="px-4 py-2.5 text-gray-600 text-xs">{row.partyType || row.customerType || '-'}</td>
                                         <td className="px-4 py-2.5 text-right font-bold text-gray-900 text-sm text-rose-700">{'\u20B9'}{fmt(row.totalAmount)}</td>
                                     </tr>
                                 ))}

@@ -126,13 +126,27 @@ const PurchaseOrders = () => {
 
     const fetchVendorsAndItems = async () => {
         try {
-            const [vendRes, itemRes, hsnRes, catRes] = await Promise.allSettled([
+            const [vendRes, partyRes, itemRes, hsnRes, catRes] = await Promise.allSettled([
                 axios.get('/api/vendors', { params: { limit: 1000 }, headers: { Authorization: `Bearer ${sessionStorage.getItem('token')}` } }),
+                axios.get('/api/parties', { params: { limit: 1000 }, headers: { Authorization: `Bearer ${sessionStorage.getItem('token')}` } }),
                 axios.get('/api/items', { params: { limit: 10000 }, headers: { Authorization: `Bearer ${sessionStorage.getItem('token')}` } }),
                 axios.get('/api/hsn', { headers: { Authorization: `Bearer ${sessionStorage.getItem('token')}` } }),
                 axios.get('/api/categories', { headers: { Authorization: `Bearer ${sessionStorage.getItem('token')}` } })
             ]);
-            if (vendRes.status === 'fulfilled') setVendors(vendRes.value.data.data?.vendors || []);
+            const vendorList = [];
+            if (partyRes.status === 'fulfilled') {
+                const parties = partyRes.value.data.data?.partys || partyRes.value.data.data?.parties || partyRes.value.data.partys || partyRes.value.data.parties || [];
+                vendorList.push(...parties);
+            }
+            if (vendRes.status === 'fulfilled') {
+                const vends = vendRes.value.data.data?.vendors || vendRes.value.data.vendors || [];
+                vends.forEach(v => {
+                    if (!vendorList.some(existing => String(existing._id) === String(v._id))) {
+                        vendorList.push(v);
+                    }
+                });
+            }
+            setVendors(vendorList);
             if (itemRes.status === 'fulfilled') setItems(itemRes.value.data.items || []);
             if (hsnRes.status === 'fulfilled') setHsnCodes(hsnRes.value.data.data || hsnRes.value.data || []);
             if (catRes.status === 'fulfilled') setCategories(Array.isArray(catRes.value.data) ? catRes.value.data : (catRes.value.data?.categories || []));
@@ -267,6 +281,10 @@ const PurchaseOrders = () => {
             
             const submissionData = {
                 ...formData,
+                party: formData.vendor || formData.party,
+                vendor: formData.vendor || formData.party,
+                partyBillNumber: formData.vendorBillNumber || formData.partyBillNumber,
+                vendorBillNumber: formData.vendorBillNumber || formData.partyBillNumber,
                 taxType,
                 itemsTotal,
                 taxAmount,
@@ -315,9 +333,10 @@ const PurchaseOrders = () => {
 
     const handleEdit = (order) => {
         setEditingOrder(order);
+        const vend = order.party || order.vendor;
         setFormData({
-            vendor: order.vendor?._id || order.vendor,
-            vendorBillNumber: order.vendorBillNumber || '',
+            vendor: vend?._id || vend || '',
+            vendorBillNumber: order.partyBillNumber || order.vendorBillNumber || '',
             billDate: order.billDate ? new Date(order.billDate).toISOString().split('T')[0] : (order.orderDate ? new Date(order.orderDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]),
             roundOffAmount: order.roundOffAmount !== undefined && order.roundOffAmount !== null && order.roundOffAmount !== 0 ? order.roundOffAmount : '',
             taxRate: order.taxRate ?? 0,
@@ -375,7 +394,12 @@ const PurchaseOrders = () => {
 
     const handlePrintOrder = (order) => {
         if (!billingSettings) return;
-        const html = generatePurchaseOrderHtml(order, billingSettings);
+        const orderToPrint = {
+            ...order,
+            vendor: order.party || order.vendor,
+            vendorBillNumber: order.partyBillNumber || order.vendorBillNumber
+        };
+        const html = generatePurchaseOrderHtml(orderToPrint, billingSettings);
         const printWindow = window.open('', '_blank');
         printWindow.document.write(html);
         printWindow.document.close();
@@ -386,7 +410,7 @@ const PurchaseOrders = () => {
 
     const openReceiveModal = (order) => {
         setSelectedOrder(order);
-        setReceiveVendorBillNo(order.vendorBillNumber || '');
+        setReceiveVendorBillNo(order.partyBillNumber || order.vendorBillNumber || '');
         // order.items have item populated with name and sku
         const initialReceiveData = order.items.map(i => ({
             item: i.item?._id || i.item,
@@ -547,13 +571,15 @@ const PurchaseOrders = () => {
                         </thead>
                         <tbody>
                             {orders.map((order) => {
-                                const vendorName = order.vendor?.companyName || order.vendor?.name || 'Unknown';
+                                const vend = order.party || order.vendor;
+                                const vendorName = vend?.companyName || vend?.name || 'Unknown';
                                 const initial = vendorName.substring(0,2).toUpperCase();
+                                const billNo = order.partyBillNumber || order.vendorBillNumber;
                                 return (
                                     <tr key={order._id}>
                                         <td>
                                             <div style={{fontWeight:'700',color:'#1d4ed8'}}>{order.orderNumber}</div>
-                                            {order.vendorBillNumber && <span className="badge badge-gray" style={{marginTop:'4px'}}>Bill: {order.vendorBillNumber}</span>}
+                                            {billNo && <span className="badge badge-gray" style={{marginTop:'4px'}}>Bill: {billNo}</span>}
                                         </td>
                                         <td>
                                             <div style={{display:'flex',alignItems:'center',gap:'10px'}}>

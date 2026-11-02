@@ -14,6 +14,10 @@ const ledgerSchema = new mongoose.Schema({
         required: true,
         index: true,
     },
+    partyType: {
+        type: String,
+        default: 'Party',
+    },
     date: {
         type: Date,
         default: Date.now,
@@ -74,6 +78,16 @@ const ledgerSchema = new mongoose.Schema({
     },
 }, {
     timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+});
+
+// Backward compatibility: virtual 'customer' and 'vendor' that resolve to 'party'
+ledgerSchema.virtual('customer').get(function () {
+    return this.party;
+});
+ledgerSchema.virtual('vendor').get(function () {
+    return this.party;
 });
 
 ledgerSchema.index({ party: 1, partyType: 1, tenantId: 1, date: -1 });

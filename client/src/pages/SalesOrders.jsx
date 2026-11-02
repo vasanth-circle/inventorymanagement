@@ -272,10 +272,10 @@ const SalesOrders = () => {
     const handleEdit = (order) => {
         setEditingOrder(order);
         // Restore customer sites for the picker
-        const custObj = order.customer;
+        const custObj = order.party || order.customer;
         setSelectedCustomerSites((custObj?.sites || []).filter(s => s.isActive !== false));
         setFormData({
-            customer: order.customer?._id || order.customer,
+            customer: custObj?._id || custObj || '',
             orderNumber: order.orderNumber,
             orderDate: order.orderDate.split('T')[0],
             items: order.items.map(item => ({
@@ -360,7 +360,13 @@ const SalesOrders = () => {
             }
 
             const { netTotal, roundOffAmount } = calculateTotals();
-            const submissionData = { ...formData, totalAmount: netTotal, roundOffAmount };
+            const submissionData = { 
+                ...formData, 
+                party: formData.customer || formData.party,
+                customer: formData.customer || formData.party,
+                totalAmount: netTotal, 
+                roundOffAmount 
+            };
 
             // Frontend Pricing & Stock Validation
             let hasNegativeStock = false;
@@ -438,7 +444,11 @@ const SalesOrders = () => {
     };
 
     const handlePrint = (order) => {
-        printDocument(order, billingSettings, order.isEstimation ? 'quotation' : 'invoice');
+        const orderToPrint = {
+            ...order,
+            customer: order.customer || order.party
+        };
+        printDocument(orderToPrint, billingSettings, order.isEstimation ? 'quotation' : 'invoice');
     };
 
     const getStatusColor = (status) => {
@@ -456,11 +466,12 @@ const SalesOrders = () => {
     const { itemsTotal, netTotal, roundOffAmount } = calculateTotals();
 
     const filteredOrders = orders.filter(order => {
+        const cust = order.party || order.customer;
         const matchSearch = !searchTerm ||
             order.orderNumber?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (order.customer?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (order.customer?.companyName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (order.customer?.phone || '').includes(searchTerm);
+            (cust?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+            (cust?.companyName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+            (cust?.phone || '').includes(searchTerm);
         const matchUser = !userFilter || order.user?._id === userFilter;
         const matchType = !typeFilter ||
             (typeFilter === 'quote' && order.isEstimation) ||
@@ -489,8 +500,10 @@ const SalesOrders = () => {
         let bValue = b[sortBy];
 
         if (sortBy === 'customer') {
-            aValue = a.customer?.companyName || a.customer?.name || '';
-            bValue = b.customer?.companyName || b.customer?.name || '';
+            const aCust = a.party || a.customer;
+            const bCust = b.party || b.customer;
+            aValue = aCust?.companyName || aCust?.name || '';
+            bValue = bCust?.companyName || bCust?.name || '';
         } else if (sortBy === 'user') {
             aValue = a.user?.name || '';
             bValue = b.user?.name || '';
@@ -627,7 +640,8 @@ const SalesOrders = () => {
                         </thead>
                         <tbody>
                             {paginatedOrders.map((order) => {
-                                const customerName = order.customer?.companyName || order.customer?.name || 'Unknown';
+                                const cust = order.party || order.customer;
+                                const customerName = cust?.companyName || cust?.name || 'Unknown';
                                 const initial = customerName.substring(0,2).toUpperCase();
                                 return (
                                     <tr key={order._id}>
