@@ -5,6 +5,7 @@ import { confirmDelete } from '../utils/confirmHelper.jsx';
 import { AuthContext } from '../context/AuthContext';
 import { InventoryContext } from '../context/InventoryContext';
 import { formatCurrency } from '../utils/helpers';
+import { printAssetSticker } from '../utils/printTemplates';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const ASSET_TYPES = ['System', 'Vehicle', 'Furniture', 'Networking', 'Other'];
@@ -18,6 +19,7 @@ const CATEGORIES = {
 const STATUSES = ['Available', 'Assigned', 'In Service', 'Returned', 'Retired'];
 const CONDITIONS = ['Excellent', 'Good', 'Fair', 'Poor'];
 const MAINTENANCE_TYPES = ['Preventive', 'Corrective', 'Inspection', 'Upgrade', 'Other'];
+const DISPOSAL_TYPES = ['Scrap', 'Sold', 'Donated', 'Write-Off', 'Lost/Stolen'];
 
 const STATUS_COLORS = {
     Available:    { bg: '#dcfce7', text: '#15803d', dot: '#22c55e' },
@@ -72,7 +74,7 @@ const inputCls = "w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-l
 const selectCls = inputCls;
 
 // ─── Asset Card View ──────────────────────────────────────────────────────────
-const AssetCard = ({ asset, onEdit, onDelete, onViewDetail }) => {
+const AssetCard = ({ asset, onEdit, onDelete, onViewDetail, onPrintSticker, onDispose }) => {
     const warrantyDays = asset.warrantyExpiry ? daysUntil(asset.warrantyExpiry) : null;
     const isWarrantyAlert = warrantyDays !== null && warrantyDays <= 30 && warrantyDays >= 0;
 
@@ -131,9 +133,13 @@ const AssetCard = ({ asset, onEdit, onDelete, onViewDetail }) => {
             </div>
 
             {/* Actions */}
-            <div className="px-4 py-2.5 bg-slate-50 border-t border-gray-100 flex items-center gap-2">
-                <button onClick={() => onViewDetail(asset)} className="flex-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 py-1 transition-colors">View Details</button>
+            <div className="px-4 py-2.5 bg-slate-50 border-t border-gray-100 flex items-center gap-1.5">
+                <button onClick={() => onViewDetail(asset)} className="flex-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 py-1 transition-colors">Details</button>
+                <button onClick={(e) => onPrintSticker(asset, e)} title="Print QR Sticker" className="text-xs font-semibold text-slate-600 hover:text-indigo-600 px-2 py-1 rounded hover:bg-slate-100 transition-colors">🏷️ Label</button>
                 <button onClick={() => onEdit(asset)} className="text-xs font-semibold text-slate-500 hover:text-slate-700 px-2 py-1 rounded hover:bg-slate-100 transition-colors">Edit</button>
+                {asset.status !== 'Retired' && (
+                    <button onClick={() => onDispose(asset)} title="Retire/Dispose" className="text-xs font-semibold text-amber-600 hover:text-amber-800 px-2 py-1 rounded hover:bg-amber-50 transition-colors">Retire</button>
+                )}
                 <button onClick={() => onDelete(asset._id)} className="text-xs font-semibold text-red-400 hover:text-red-600 px-2 py-1 rounded hover:bg-red-50 transition-colors">Delete</button>
             </div>
         </div>
@@ -141,10 +147,22 @@ const AssetCard = ({ asset, onEdit, onDelete, onViewDetail }) => {
 };
 
 // ─── Detail Drawer ────────────────────────────────────────────────────────────
-const DetailDrawer = ({ asset, onClose, onEdit, onMaintenanceAdded }) => {
+const DetailDrawer = ({ asset, users, assetLocations, onClose, onEdit, onRefresh, onPrintSticker, onDispose }) => {
     const [activeTab, setActiveTab] = useState('overview');
     const [mForm, setMForm] = useState({ date: new Date().toISOString().split('T')[0], description: '', cost: '', performedBy: '', type: 'Other' });
     const [addingMaint, setAddingMaint] = useState(false);
+
+    // Custody Handover Form state
+    const [cForm, setCForm] = useState({
+        action: asset.assignee ? 'Transfer' : 'Check-Out',
+        assignee: '',
+        branch: asset.branch?._id || asset.branch || '',
+        condition: asset.condition || 'Good',
+        notes: ''
+    });
+    const [recordingCustody, setRecordingCustody] = useState(false);
+    const [calcDepLoading, setCalcDepLoading] = useState(false);
+    const [depResult, setDepResult] = useState(null);
 
     const handleAddMaintenance = async (e) => {
         e.preventDefault();
@@ -153,16 +171,66 @@ const DetailDrawer = ({ asset, onClose, onEdit, onMaintenanceAdded }) => {
             toast.success('Maintenance log added');
             setMForm({ date: new Date().toISOString().split('T')[0], description: '', cost: '', performedBy: '', type: 'Other' });
             setAddingMaint(false);
-            onMaintenanceAdded();
+            onRefresh();
         } catch (err) {
             toast.error(err.response?.data?.message || 'Error adding log');
         }
     };
 
+    const handleRecordCustody = async (e) => {
+        e.preventDefault();
+        try {
+            await api.post(`/assets/${asset._id}/custody`, cForm);
+            toast.success('Custody handover recorded successfully');
+            setRecordingCustody(false);
+            setCForm({ ...cForm, notes: '' });
+            onRefresh();
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Error updating custody');
+        }
+    };
+
+    const handleQuickCheckin = async () => {
+        try {
+            await api.post(`/assets/${asset._id}/custody`, {
+                action: 'Check-In',
+                assignee: null,
+                branch: asset.branch?._id || asset.branch,
+                condition: asset.condition,
+                notes: 'Returned into inventory custody'
+            });
+            toast.success('Asset checked in / returned');
+            onRefresh();
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Error checking in');
+        }
+    };
+
+    const handleCalculateDepreciation = async (apply = false) => {
+        setCalcDepLoading(true);
+        try {
+            const { data } = await api.post(`/assets/${asset._id}/depreciate`, { apply });
+            if (data.success) {
+                setDepResult(data.data);
+                if (apply) {
+                    toast.success('Asset book value updated successfully');
+                    onRefresh();
+                } else {
+                    toast.success('Depreciation calculated');
+                }
+            }
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Error calculating depreciation');
+        } finally {
+            setCalcDepLoading(false);
+        }
+    };
+
     const tabs = [
         { id: 'overview', label: 'Overview' },
-        { id: 'maintenance', label: `Logs (${asset.maintenanceLogs?.length || 0})` },
-        { id: 'financial', label: 'Financial' },
+        { id: 'custody', label: `Custody Trail (${asset.custodyLogs?.length || 0})` },
+        { id: 'maintenance', label: `Maintenance (${asset.maintenanceLogs?.length || 0})` },
+        { id: 'financial', label: 'Financial & Dep.' },
     ];
 
     return (
@@ -184,6 +252,9 @@ const DetailDrawer = ({ asset, onClose, onEdit, onMaintenanceAdded }) => {
                         </div>
                     </div>
                     <div className="flex items-center gap-2">
+                        <button onClick={(e) => onPrintSticker(asset, e)} title="Print Label" className="text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1">
+                            <span>🏷️</span> Label
+                        </button>
                         <button onClick={() => onEdit(asset)} className="text-xs font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition-colors">Edit</button>
                         <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-200 text-slate-500 transition-colors">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -192,10 +263,10 @@ const DetailDrawer = ({ asset, onClose, onEdit, onMaintenanceAdded }) => {
                 </div>
 
                 {/* Tabs */}
-                <div className="flex border-b border-gray-100 px-6">
+                <div className="flex border-b border-gray-100 px-6 overflow-x-auto">
                     {tabs.map(tab => (
                         <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-                            className={`text-xs font-semibold py-3 px-1 mr-5 border-b-2 transition-colors ${activeTab === tab.id ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-400 hover:text-slate-600'}`}>
+                            className={`text-xs font-semibold py-3 px-1 mr-5 border-b-2 whitespace-nowrap transition-colors ${activeTab === tab.id ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-400 hover:text-slate-600'}`}>
                             {tab.label}
                         </button>
                     ))}
@@ -235,6 +306,20 @@ const DetailDrawer = ({ asset, onClose, onEdit, onMaintenanceAdded }) => {
                                     {daysUntil(asset.warrantyExpiry) <= 30 && <p className="text-xs text-amber-600 font-bold mt-1">⚠ Expires in {daysUntil(asset.warrantyExpiry)} days</p>}
                                 </div>
                             )}
+                            {asset.status === 'Retired' && asset.disposalData && (
+                                <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-bold uppercase tracking-wider text-red-700">Disposal Record</span>
+                                        <span className="text-xs font-semibold px-2 py-0.5 rounded bg-red-100 text-red-800">{asset.disposalData.disposalType}</span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2 text-xs">
+                                        <div><span className="text-slate-500">Date:</span> <strong>{fmtDate(asset.disposalData.disposalDate)}</strong></div>
+                                        <div><span className="text-slate-500">Salvage:</span> <strong>{fmt(asset.disposalData.salvageAmount)}</strong></div>
+                                        {asset.disposalData.soldTo && <div className="col-span-2"><span className="text-slate-500">Party:</span> <strong>{asset.disposalData.soldTo}</strong></div>}
+                                        {asset.disposalData.reason && <div className="col-span-2"><span className="text-slate-500">Reason:</span> {asset.disposalData.reason}</div>}
+                                    </div>
+                                </div>
+                            )}
                             {asset.assetType === 'Vehicle' && asset.insuranceData?.policyNumber && (
                                 <div className="bg-blue-50 border border-blue-100 rounded-lg p-3 space-y-2">
                                     <p className="text-xs font-bold text-blue-800">Insurance Details</p>
@@ -257,6 +342,97 @@ const DetailDrawer = ({ asset, onClose, onEdit, onMaintenanceAdded }) => {
                         </>
                     )}
 
+                    {/* Custody Trail */}
+                    {activeTab === 'custody' && (
+                        <div className="space-y-4">
+                            <div className="flex gap-2">
+                                <button onClick={() => setRecordingCustody(!recordingCustody)}
+                                    className="flex-1 py-2 text-xs font-bold text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors">
+                                    {recordingCustody ? '✕ Cancel' : '+ Handover / Reassign'}
+                                </button>
+                                {asset.assignee && (
+                                    <button onClick={handleQuickCheckin}
+                                        className="py-2 px-3 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+                                        Return / Check-In
+                                    </button>
+                                )}
+                            </div>
+
+                            {recordingCustody && (
+                                <form onSubmit={handleRecordCustody} className="bg-indigo-50/60 border border-indigo-100 rounded-xl p-4 space-y-3">
+                                    <p className="text-xs font-bold text-indigo-900 uppercase tracking-wider">Record Custody Change</p>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <Field label="Action">
+                                            <select value={cForm.action} onChange={e => setCForm({ ...cForm, action: e.target.value })} className={selectCls}>
+                                                <option value="Check-Out">Check-Out</option>
+                                                <option value="Check-In">Check-In</option>
+                                                <option value="Transfer">Transfer</option>
+                                                <option value="Relocation">Relocation</option>
+                                                <option value="Condition Change">Condition Change</option>
+                                            </select>
+                                        </Field>
+                                        <Field label="New Assignee">
+                                            <select value={cForm.assignee} onChange={e => setCForm({ ...cForm, assignee: e.target.value })} className={selectCls}>
+                                                <option value="">— Unassigned (Return) —</option>
+                                                {users.map(u => <option key={u._id} value={u._id}>{u.name}</option>)}
+                                            </select>
+                                        </Field>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <Field label="Branch / Location">
+                                            <select value={cForm.branch} onChange={e => setCForm({ ...cForm, branch: e.target.value })} className={selectCls}>
+                                                {assetLocations.map(l => <option key={l._id} value={l._id}>{l.name}</option>)}
+                                            </select>
+                                        </Field>
+                                        <Field label="Return/Handover Condition">
+                                            <select value={cForm.condition} onChange={e => setCForm({ ...cForm, condition: e.target.value })} className={selectCls}>
+                                                {CONDITIONS.map(c => <option key={c}>{c}</option>)}
+                                            </select>
+                                        </Field>
+                                    </div>
+                                    <Field label="Handover Notes / Sign-Off">
+                                        <input type="text" value={cForm.notes} onChange={e => setCForm({ ...cForm, notes: e.target.value })} placeholder="Reason, accessories included, or remarks" className={inputCls} />
+                                    </Field>
+                                    <button type="submit" className="w-full py-2 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 transition-colors">
+                                        Confirm Custody Record
+                                    </button>
+                                </form>
+                            )}
+
+                            {(!asset.custodyLogs || asset.custodyLogs.length === 0) ? (
+                                <div className="text-center py-8 text-slate-400">
+                                    <p className="text-sm">No custody history recorded yet</p>
+                                    <p className="text-xs text-slate-400 mt-1">Assignments and handovers will be logged chronologically here</p>
+                                </div>
+                            ) : (
+                                <div className="relative pl-6 space-y-4 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
+                                    {asset.custodyLogs.map((log, i) => (
+                                        <div key={i} className="relative bg-white border border-slate-100 rounded-xl p-3.5 shadow-sm text-xs space-y-1">
+                                            <div className="absolute -left-[23px] top-4 w-3 h-3 rounded-full border-2 border-white bg-indigo-600" />
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-bold text-slate-800 px-2 py-0.5 rounded bg-slate-100">{log.action}</span>
+                                                <span className="text-slate-400">{fmtDate(log.date)}</span>
+                                            </div>
+                                            <div className="text-slate-600 pt-1">
+                                                {log.newAssignee?.name ? (
+                                                    <span>Assigned to: <strong className="text-indigo-600">{log.newAssignee.name}</strong></span>
+                                                ) : (
+                                                    <span className="italic text-slate-400">Returned to unassigned stock</span>
+                                                )}
+                                                {log.previousAssignee?.name && <span className="text-slate-400 ml-1">(from {log.previousAssignee.name})</span>}
+                                            </div>
+                                            {log.newBranch?.name && <p className="text-slate-500">📍 {log.newBranch.name}</p>}
+                                            {log.condition && <p className="text-slate-500">Condition: <strong style={{ color: CONDITION_COLORS[log.condition] }}>{log.condition}</strong></p>}
+                                            {log.notes && <p className="text-slate-500 italic mt-0.5">"{log.notes}"</p>}
+                                            {log.performedBy?.name && <p className="text-[10px] text-slate-400 pt-1">Logged by {log.performedBy.name}</p>}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Maintenance Logs */}
                     {activeTab === 'maintenance' && (
                         <>
                             <button onClick={() => setAddingMaint(!addingMaint)}
@@ -318,26 +494,51 @@ const DetailDrawer = ({ asset, onClose, onEdit, onMaintenanceAdded }) => {
                         </>
                     )}
 
+                    {/* Financial & Depreciation */}
                     {activeTab === 'financial' && (
-                        <div className="space-y-3">
-                            {[
-                                { label: 'Purchase Date', value: fmtDate(asset.purchaseDate) },
-                                { label: 'Purchase Cost', value: fmt(asset.purchaseCost), highlight: true },
-                                { label: 'Current Value', value: fmt(asset.currentValue), highlight: true, color: '#10b981' },
-                                { label: 'Depreciation Rate', value: asset.depreciationRate ? `${asset.depreciationRate}% / year` : '—' },
-                                { label: 'Vendor / Supplier', value: asset.vendor || '—' },
-                                { label: 'Total Maintenance Cost', value: fmt((asset.maintenanceLogs || []).reduce((s, l) => s + (l.cost || 0), 0)), color: '#f59e0b' },
-                            ].map(({ label, value, highlight, color }) => (
-                                <div key={label} className={`rounded-lg p-4 ${highlight ? 'bg-indigo-50 border border-indigo-100' : 'bg-slate-50'}`}>
-                                    <p className="text-xs text-slate-400 mb-1">{label}</p>
-                                    <p className="text-base font-bold" style={{ color: color || (highlight ? '#4f46e5' : '#1e293b') }}>{value}</p>
+                        <div className="space-y-4">
+                            <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-4 space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <p className="text-xs font-bold text-indigo-900 uppercase tracking-wider">Depreciation Engine</p>
+                                        <p className="text-[11px] text-slate-500">Method: {asset.depreciationMethod || 'Straight-Line'} ({asset.depreciationRate || 0}% / year)</p>
+                                    </div>
+                                    <button onClick={() => handleCalculateDepreciation(true)} disabled={calcDepLoading}
+                                        className="px-3 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors shadow-sm flex items-center gap-1.5">
+                                        <span>⚡</span> {calcDepLoading ? 'Calculating…' : 'Sync Book Value'}
+                                    </button>
                                 </div>
-                            ))}
-                            <div className="bg-slate-50 rounded-lg p-4">
-                                <p className="text-xs text-slate-400 mb-1">Total Cost of Ownership</p>
-                                <p className="text-base font-bold text-slate-800">
-                                    {fmt((asset.purchaseCost || 0) + (asset.maintenanceLogs || []).reduce((s, l) => s + (l.cost || 0), 0))}
-                                </p>
+                                {depResult && (
+                                    <div className="bg-white rounded-lg p-3 border border-indigo-100 text-xs grid grid-cols-2 gap-2">
+                                        <div><span className="text-slate-400">Years Active:</span> <strong>{depResult.yearsElapsed} yrs</strong></div>
+                                        <div><span className="text-slate-400">Annual Dep.:</span> <strong className="text-rose-600">-{fmt(depResult.annualDepreciation)}</strong></div>
+                                        <div><span className="text-slate-400">Acc. Dep.:</span> <strong className="text-rose-600">-{fmt(depResult.accumulatedDepreciation)}</strong></div>
+                                        <div><span className="text-slate-400">Computed Book Val:</span> <strong className="text-emerald-600">{fmt(depResult.bookValue)}</strong></div>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="space-y-3">
+                                {[
+                                    { label: 'Purchase Date', value: fmtDate(asset.purchaseDate) },
+                                    { label: 'Purchase Cost', value: fmt(asset.purchaseCost), highlight: true },
+                                    { label: 'Current Book Value', value: fmt(asset.currentValue), highlight: true, color: '#10b981' },
+                                    { label: 'Depreciation Rate', value: asset.depreciationRate ? `${asset.depreciationRate}% / year` : '—' },
+                                    { label: 'Salvage / Scrap Estimate', value: fmt(asset.salvageValue || 0) },
+                                    { label: 'Vendor / Supplier', value: asset.vendor || '—' },
+                                    { label: 'Total Maintenance Cost', value: fmt((asset.maintenanceLogs || []).reduce((s, l) => s + (l.cost || 0), 0)), color: '#f59e0b' },
+                                ].map(({ label, value, highlight, color }) => (
+                                    <div key={label} className={`rounded-lg p-3.5 ${highlight ? 'bg-indigo-50 border border-indigo-100' : 'bg-slate-50'}`}>
+                                        <p className="text-xs text-slate-400 mb-0.5">{label}</p>
+                                        <p className="text-sm font-bold" style={{ color: color || (highlight ? '#4f46e5' : '#1e293b') }}>{value}</p>
+                                    </div>
+                                ))}
+                                <div className="bg-slate-50 rounded-lg p-3.5">
+                                    <p className="text-xs text-slate-400 mb-0.5">Total Cost of Ownership (TCO)</p>
+                                    <p className="text-base font-extrabold text-slate-900">
+                                        {fmt((asset.purchaseCost || 0) + (asset.maintenanceLogs || []).reduce((s, l) => s + (l.cost || 0), 0))}
+                                    </p>
+                                </div>
                             </div>
                         </div>
                     )}
@@ -352,7 +553,7 @@ const defaultForm = () => ({
     name: '', assetType: 'System', category: 'Laptop',
     make: '', model: '', condition: 'Good',
     serialNumber: '', branch: '', assignee: '', status: 'Available', notes: '',
-    purchaseDate: '', purchaseCost: '', currentValue: '', depreciationRate: '', vendor: '',
+    purchaseDate: '', purchaseCost: '', currentValue: '', depreciationRate: '', salvageValue: '', depreciationMethod: 'Straight-Line', vendor: '',
     warrantyExpiry: '',
     insuranceData: { policyNumber: '', provider: '', expiryDate: '' }
 });
@@ -370,6 +571,21 @@ const Assets = () => {
     const [editingAsset, setEditingAsset] = useState(null);
     const [detailAsset, setDetailAsset] = useState(null);
     const [formData, setFormData] = useState(defaultForm());
+
+    // Bulk Import Modal state
+    const [isBulkOpen, setIsBulkOpen] = useState(false);
+    const [bulkFile, setBulkFile] = useState(null);
+    const [bulkUploading, setBulkUploading] = useState(false);
+
+    // Disposal Modal state
+    const [disposeModalAsset, setDisposeModalAsset] = useState(null);
+    const [disposeForm, setDisposeForm] = useState({
+        disposalType: 'Write-Off',
+        salvageAmount: '',
+        soldTo: '',
+        reason: '',
+        disposalDate: new Date().toISOString().split('T')[0]
+    });
 
     // Filters
     const [search, setSearch] = useState('');
@@ -405,7 +621,7 @@ const Assets = () => {
 
     // Derived: filtered assets
     const filteredAssets = assets.filter(a => {
-        if (search && !a.name.toLowerCase().includes(search.toLowerCase()) && !(a.assetTag || '').toLowerCase().includes(search.toLowerCase())) return false;
+        if (search && !a.name.toLowerCase().includes(search.toLowerCase()) && !(a.assetTag || '').toLowerCase().includes(search.toLowerCase()) && !(a.serialNumber || '').toLowerCase().includes(search.toLowerCase())) return false;
         if (filterType && a.assetType !== filterType) return false;
         if (filterStatus && a.status !== filterStatus) return false;
         if (filterCategory && a.category !== filterCategory) return false;
@@ -431,6 +647,8 @@ const Assets = () => {
                 purchaseCost: asset.purchaseCost || '',
                 currentValue: asset.currentValue || '',
                 depreciationRate: asset.depreciationRate || '',
+                salvageValue: asset.salvageValue || '',
+                depreciationMethod: asset.depreciationMethod || 'Straight-Line',
                 vendor: asset.vendor || '',
                 warrantyExpiry: asset.warrantyExpiry ? new Date(asset.warrantyExpiry).toISOString().split('T')[0] : '',
                 insuranceData: {
@@ -485,15 +703,99 @@ const Assets = () => {
                 await api.delete(`/assets/${id}`);
                 toast.success('Asset deleted');
                 fetchAssets();
+                if (detailAsset?._id === id) setDetailAsset(null);
             } catch (error) {
                 toast.error(error.response?.data?.message || 'Error deleting asset');
             }
         }
     };
 
-    const handleMaintenanceAdded = async () => {
+    const handlePrintSticker = async (asset, e) => {
+        if (e) e.stopPropagation();
+        try {
+            const { data } = await api.get(`/assets/${asset._id}/qrcode`);
+            if (data.success) {
+                printAssetSticker(asset, data.qrCode);
+                toast.success(`Printing label for ${asset.assetTag}`);
+            }
+        } catch {
+            printAssetSticker(asset, null);
+        }
+    };
+
+    const handleOpenDispose = (asset, e) => {
+        if (e) e.stopPropagation();
+        setDisposeModalAsset(asset);
+        setDisposeForm({
+            disposalType: 'Write-Off',
+            salvageAmount: '',
+            soldTo: '',
+            reason: '',
+            disposalDate: new Date().toISOString().split('T')[0]
+        });
+    };
+
+    const handleConfirmDispose = async (e) => {
+        e.preventDefault();
+        if (!disposeModalAsset) return;
+        try {
+            await api.post(`/assets/${disposeModalAsset._id}/dispose`, disposeForm);
+            toast.success(`Asset ${disposeModalAsset.assetTag} retired`);
+            setDisposeModalAsset(null);
+            fetchAssets();
+            if (detailAsset?._id === disposeModalAsset._id) {
+                const refreshed = await api.get(`/assets/${disposeModalAsset._id}`);
+                if (refreshed.data?.success) setDetailAsset(refreshed.data.data);
+            }
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Error disposing asset');
+        }
+    };
+
+    const handleDownloadTemplate = async () => {
+        try {
+            const res = await api.get('/assets/template', { responseType: 'blob' });
+            const url = window.URL.createObjectURL(new Blob([res.data]));
+            const link = document.createElement('a');
+            link.href = url;
+            link.setAttribute('download', 'asset_import_template.xlsx');
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            toast.success('Template downloaded');
+        } catch {
+            toast.error('Failed to download template');
+        }
+    };
+
+    const handleBulkUpload = async (e) => {
+        e.preventDefault();
+        if (!bulkFile) {
+            toast.error('Please select an Excel file');
+            return;
+        }
+        setBulkUploading(true);
+        const form = new FormData();
+        form.append('file', bulkFile);
+        try {
+            const res = await api.post('/assets/bulk-import', form, {
+                headers: { 'Content-Type': 'multipart/form-data' }
+            });
+            if (res.data.success) {
+                toast.success(res.data.message);
+                setIsBulkOpen(false);
+                setBulkFile(null);
+                fetchAssets();
+            }
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Bulk import failed');
+        } finally {
+            setBulkUploading(false);
+        }
+    };
+
+    const handleRefreshDetail = async () => {
         await fetchAssets();
-        // refresh detail asset
         if (detailAsset) {
             const refreshed = await api.get(`/assets/${detailAsset._id}`);
             if (refreshed.data?.success) setDetailAsset(refreshed.data.data);
@@ -510,18 +812,24 @@ const Assets = () => {
                     <h1 className="text-2xl font-extrabold text-slate-900" style={{ fontFamily: 'Outfit, sans-serif' }}>Asset Management</h1>
                     <p className="text-sm text-slate-500">{assets.length} total assets registered</p>
                 </div>
-                <button onClick={() => handleOpenModal()}
-                    className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-bold rounded-lg hover:bg-indigo-700 shadow-sm transition-colors">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                    Add New Asset
-                </button>
+                <div className="flex items-center gap-2">
+                    <button onClick={() => setIsBulkOpen(true)}
+                        className="flex items-center gap-1.5 px-3.5 py-2 bg-white text-slate-700 border border-slate-200 text-sm font-bold rounded-lg hover:bg-slate-50 shadow-sm transition-colors">
+                        <span>📥</span> Bulk Import
+                    </button>
+                    <button onClick={() => handleOpenModal()}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-sm font-bold rounded-lg hover:bg-indigo-700 shadow-sm transition-colors">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Add Asset
+                    </button>
+                </div>
             </div>
 
             {/* Filters Bar */}
             <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 flex flex-wrap items-center gap-3">
                 <div className="flex-1 min-w-[180px] relative">
                     <svg className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <input type="text" placeholder="Search by name or tag…" value={search} onChange={e => setSearch(e.target.value)}
+                    <input type="text" placeholder="Search by name, tag, or serial…" value={search} onChange={e => setSearch(e.target.value)}
                         className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all" />
                 </div>
                 <select value={filterType} onChange={e => setFilterType(e.target.value)} className="py-2 px-3 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
@@ -578,9 +886,6 @@ const Assets = () => {
                                         <div className="flex flex-col items-center gap-2 text-slate-400">
                                             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="opacity-40"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
                                             <p className="text-sm font-medium">{search || filterType || filterStatus ? 'No assets match filters' : 'No assets yet'}</p>
-                                            {!search && !filterType && !filterStatus && (
-                                                <button onClick={() => handleOpenModal()} className="text-xs text-indigo-600 font-semibold hover:underline">+ Add first asset</button>
-                                            )}
                                         </div>
                                     </td></tr>
                                 ) : filteredAssets.map(asset => (
@@ -617,8 +922,12 @@ const Assets = () => {
                                         </td>
                                         <td className="px-5 py-3.5"><StatusBadge status={asset.status} /></td>
                                         <td className="px-5 py-3.5" onClick={e => e.stopPropagation()}>
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex items-center gap-1.5">
+                                                <button onClick={(e) => handlePrintSticker(asset, e)} title="Print QR Sticker" className="text-xs font-semibold text-slate-600 hover:text-indigo-600 px-2 py-1 rounded hover:bg-slate-100 transition-colors">🏷️ Label</button>
                                                 <button onClick={() => handleOpenModal(asset)} className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-2 py-1 rounded hover:bg-indigo-50 transition-colors">Edit</button>
+                                                {asset.status !== 'Retired' && (
+                                                    <button onClick={(e) => handleOpenDispose(asset, e)} title="Retire/Dispose" className="text-xs font-semibold text-amber-600 hover:text-amber-800 px-2 py-1 rounded hover:bg-amber-50 transition-colors">Retire</button>
+                                                )}
                                                 <button onClick={() => handleDelete(asset._id)} className="text-xs font-semibold text-red-400 hover:text-red-600 px-2 py-1 rounded hover:bg-red-50 transition-colors">Delete</button>
                                             </div>
                                         </td>
@@ -649,6 +958,8 @@ const Assets = () => {
                             onEdit={handleOpenModal}
                             onDelete={handleDelete}
                             onViewDetail={setDetailAsset}
+                            onPrintSticker={handlePrintSticker}
+                            onDispose={handleOpenDispose}
                         />
                     ))}
                 </div>
@@ -672,7 +983,7 @@ const Assets = () => {
 
                         <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
                             <div className="p-6 overflow-y-auto space-y-5">
-                                {/* Identity */}
+                                {/* Basic Info */}
                                 <div>
                                     <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Basic Info</p>
                                     <div className="grid grid-cols-2 gap-4">
@@ -710,17 +1021,13 @@ const Assets = () => {
                                     </div>
                                 </div>
 
-                                {/* System fields */}
+                                {/* System Details */}
                                 {(formData.assetType === 'System' || formData.assetType === 'Networking') && (
                                     <div>
                                         <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">System Details</p>
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div className="col-span-2">
-                                                <Field label="Serial Number">
-                                                    <input type="text" name="serialNumber" value={formData.serialNumber} onChange={handleChange} className={`${inputCls} font-mono`} placeholder="S/N XXXXXXX" />
-                                                </Field>
-                                            </div>
-                                        </div>
+                                        <Field label="Serial Number">
+                                            <input type="text" name="serialNumber" value={formData.serialNumber} onChange={handleChange} className={`${inputCls} font-mono`} placeholder="S/N XXXXXXX" />
+                                        </Field>
                                     </div>
                                 )}
 
@@ -765,7 +1072,7 @@ const Assets = () => {
 
                                 {/* Financial */}
                                 <div>
-                                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Financial Info</p>
+                                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Financial & Depreciation</p>
                                     <div className="grid grid-cols-2 gap-4">
                                         <Field label="Purchase Date">
                                             <input type="date" name="purchaseDate" value={formData.purchaseDate} onChange={handleChange} className={inputCls} />
@@ -777,10 +1084,19 @@ const Assets = () => {
                                             <input type="number" name="purchaseCost" value={formData.purchaseCost} onChange={handleChange} className={inputCls} placeholder="0" min="0" />
                                         </Field>
                                         <Field label="Current Value (₹)">
-                                            <input type="number" name="currentValue" value={formData.currentValue} onChange={handleChange} className={inputCls} placeholder="Same as purchase if new" min="0" />
+                                            <input type="number" name="currentValue" value={formData.currentValue} onChange={handleChange} className={inputCls} placeholder="Defaults to purchase cost" min="0" />
                                         </Field>
                                         <Field label="Depreciation Rate (% / year)">
                                             <input type="number" name="depreciationRate" value={formData.depreciationRate} onChange={handleChange} className={inputCls} placeholder="0" min="0" max="100" />
+                                        </Field>
+                                        <Field label="Depreciation Method">
+                                            <select name="depreciationMethod" value={formData.depreciationMethod} onChange={handleChange} className={selectCls}>
+                                                <option value="Straight-Line">Straight-Line Method (SLM)</option>
+                                                <option value="Written-Down-Value">Written Down Value (WDV)</option>
+                                            </select>
+                                        </Field>
+                                        <Field label="Salvage Value (₹)">
+                                            <input type="number" name="salvageValue" value={formData.salvageValue} onChange={handleChange} className={inputCls} placeholder="Estimated scrap value" min="0" />
                                         </Field>
                                         <Field label="Warranty Expiry">
                                             <input type="date" name="warrantyExpiry" value={formData.warrantyExpiry} onChange={handleChange} className={inputCls} />
@@ -808,13 +1124,115 @@ const Assets = () => {
                 </div>
             )}
 
+            {/* Disposal / Retirement Modal */}
+            {disposeModalAsset && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+                        <div className="px-6 py-4 border-b border-gray-100 bg-amber-50/70 flex items-center justify-between">
+                            <div>
+                                <h3 className="font-bold text-slate-900 text-base">Retire / Dispose Asset</h3>
+                                <p className="text-xs text-amber-700 font-mono mt-0.5">{disposeModalAsset.assetTag} — {disposeModalAsset.name}</p>
+                            </div>
+                            <button onClick={() => setDisposeModalAsset(null)} className="text-slate-400 hover:text-slate-600">✕</button>
+                        </div>
+                        <form onSubmit={handleConfirmDispose} className="p-6 space-y-4">
+                            <Field label="Disposal Type" required>
+                                <select value={disposeForm.disposalType} onChange={e => setDisposeForm({ ...disposeForm, disposalType: e.target.value })} className={selectCls}>
+                                    {DISPOSAL_TYPES.map(t => <option key={t}>{t}</option>)}
+                                </select>
+                            </Field>
+                            <Field label="Disposal Date" required>
+                                <input type="date" value={disposeForm.disposalDate} onChange={e => setDisposeForm({ ...disposeForm, disposalDate: e.target.value })} className={inputCls} required />
+                            </Field>
+                            <Field label="Salvage Proceeds / Sale Amount (₹)">
+                                <input type="number" value={disposeForm.salvageAmount} onChange={e => setDisposeForm({ ...disposeForm, salvageAmount: e.target.value })} placeholder="0" min="0" className={inputCls} />
+                            </Field>
+                            <Field label="Buyer / Disposal Agency">
+                                <input type="text" value={disposeForm.soldTo} onChange={e => setDisposeForm({ ...disposeForm, soldTo: e.target.value })} placeholder="Name of scrap dealer or buyer" className={inputCls} />
+                            </Field>
+                            <Field label="Reason / Remarks">
+                                <textarea rows="2" value={disposeForm.reason} onChange={e => setDisposeForm({ ...disposeForm, reason: e.target.value })} placeholder="Damage, obsolescence, sold, etc." className={inputCls} />
+                            </Field>
+                            <div className="flex gap-3 pt-2">
+                                <button type="submit" className="flex-1 py-2.5 bg-amber-600 text-white font-bold text-xs rounded-lg hover:bg-amber-700 transition-colors shadow-sm">
+                                    Confirm Retirement
+                                </button>
+                                <button type="button" onClick={() => setDisposeModalAsset(null)} className="flex-1 py-2.5 bg-slate-100 text-slate-700 font-semibold text-xs rounded-lg hover:bg-slate-200 transition-colors">
+                                    Cancel
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Bulk Import Modal */}
+            {isBulkOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+                        <div className="px-6 py-4 border-b border-gray-100 bg-slate-50 flex items-center justify-between">
+                            <div>
+                                <h3 className="font-bold text-slate-900 text-base">Bulk Import Assets</h3>
+                                <p className="text-xs text-slate-500 mt-0.5">Upload Excel sheet (.xlsx, .csv) with asset records</p>
+                            </div>
+                            <button onClick={() => { setIsBulkOpen(false); setBulkFile(null); }} className="text-slate-400 hover:text-slate-600">✕</button>
+                        </div>
+                        <div className="p-6 space-y-4">
+                            <div className="bg-indigo-50/60 border border-indigo-100 rounded-xl p-4 flex items-center justify-between">
+                                <div>
+                                    <p className="text-xs font-bold text-indigo-900">Step 1: Download Sample Template</p>
+                                    <p className="text-[11px] text-slate-500">Includes pre-filled sample rows and supported columns</p>
+                                </div>
+                                <button onClick={handleDownloadTemplate}
+                                    className="px-3 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 transition-colors shadow-sm flex items-center gap-1">
+                                    <span>📥</span> Download .xlsx
+                                </button>
+                            </div>
+
+                            <form onSubmit={handleBulkUpload} className="space-y-4">
+                                <p className="text-xs font-bold text-slate-700">Step 2: Select Filled File</p>
+                                <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center hover:border-indigo-500 transition-colors cursor-pointer"
+                                     onClick={() => document.getElementById('bulk-asset-file-input').click()}>
+                                    <input id="bulk-asset-file-input" type="file" accept=".xlsx,.xls,.csv"
+                                        onChange={e => setBulkFile(e.target.files[0] || null)} className="hidden" />
+                                    <div className="text-2xl mb-1">📊</div>
+                                    <p className="text-xs font-semibold text-slate-700">
+                                        {bulkFile ? bulkFile.name : 'Click to select Excel / CSV file'}
+                                    </p>
+                                    <p className="text-[10px] text-slate-400 mt-1">Supports up to 10MB per batch</p>
+                                </div>
+
+                                <div className="flex gap-3 pt-2">
+                                    <button type="submit" disabled={!bulkFile || bulkUploading}
+                                        className="flex-1 py-2.5 bg-emerald-600 text-white font-bold text-xs rounded-lg hover:bg-emerald-700 disabled:opacity-50 transition-colors shadow-sm flex items-center justify-center gap-2">
+                                        {bulkUploading ? (
+                                            <>
+                                                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                                Importing Assets…
+                                            </>
+                                        ) : 'Upload & Import Assets'}
+                                    </button>
+                                    <button type="button" onClick={() => { setIsBulkOpen(false); setBulkFile(null); }} className="flex-1 py-2.5 bg-slate-100 text-slate-700 font-semibold text-xs rounded-lg hover:bg-slate-200 transition-colors">
+                                        Cancel
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Detail Drawer */}
             {detailAsset && (
                 <DetailDrawer
                     asset={detailAsset}
+                    users={users}
+                    assetLocations={assetLocations}
                     onClose={() => setDetailAsset(null)}
                     onEdit={(a) => { setDetailAsset(null); handleOpenModal(a); }}
-                    onMaintenanceAdded={handleMaintenanceAdded}
+                    onRefresh={handleRefreshDetail}
+                    onPrintSticker={handlePrintSticker}
+                    onDispose={(a) => handleOpenDispose(a)}
                 />
             )}
         </div>

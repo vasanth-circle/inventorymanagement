@@ -13,6 +13,41 @@ const maintenanceLogSchema = new mongoose.Schema({
     }
 }, { _id: true, timestamps: false });
 
+const custodyLogSchema = new mongoose.Schema({
+    date: { type: Date, required: true, default: Date.now },
+    action: {
+        type: String,
+        enum: ['Check-Out', 'Check-In', 'Transfer', 'Relocation', 'Condition Change'],
+        required: true,
+        default: 'Check-Out'
+    },
+    previousAssignee: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+    },
+    newAssignee: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+    },
+    previousBranch: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Location',
+    },
+    newBranch: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Location',
+    },
+    condition: {
+        type: String,
+        enum: ['Excellent', 'Good', 'Fair', 'Poor'],
+    },
+    notes: { type: String, trim: true },
+    performedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+    }
+}, { _id: true, timestamps: false });
+
 const assetSchema = new mongoose.Schema({
     tenantId: {
         type: mongoose.Schema.Types.ObjectId,
@@ -67,6 +102,12 @@ const assetSchema = new mongoose.Schema({
     purchaseCost: { type: Number, default: 0 },
     currentValue: { type: Number, default: 0 },
     depreciationRate: { type: Number, default: 0 }, // % per year
+    salvageValue: { type: Number, default: 0 },    // Expected scrap/salvage value
+    depreciationMethod: {
+        type: String,
+        enum: ['Straight-Line', 'Written-Down-Value'],
+        default: 'Straight-Line'
+    },
     vendor: { type: String, trim: true }, // Supplier name
 
     // Warranty
@@ -90,8 +131,23 @@ const assetSchema = new mongoose.Schema({
         default: 'Available',
     },
 
+    // Disposal / Retirement data
+    disposalData: {
+        disposalDate: { type: Date },
+        disposalType: {
+            type: String,
+            enum: ['Scrap', 'Sold', 'Donated', 'Write-Off', 'Lost/Stolen']
+        },
+        salvageAmount: { type: Number, default: 0 },
+        soldTo: { type: String, trim: true },
+        reason: { type: String, trim: true }
+    },
+
     // Maintenance history
     maintenanceLogs: [maintenanceLogSchema],
+
+    // Custody / Assignment trail
+    custodyLogs: [custodyLogSchema],
 
     notes: {
         type: String,

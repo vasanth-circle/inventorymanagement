@@ -2161,3 +2161,276 @@ export const printDraftPO = (po, passedSettings) => {
     const html = generatePurchaseOrderHtml(mappedOrder, s, 'Draft Purchase Order');
     executePrint(html);
 };
+
+
+export const printAssetSticker = (asset, qrCodeUrl, passedSettings) => {
+    const s = passedSettings || JSON.parse(localStorage.getItem('inventory_billing_settings') || '{}');
+    const companyName = s.companyName || 'Company Asset';
+
+    const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <title>Asset Tag - ${asset.assetTag || 'Asset'}</title>
+        <style>
+            @page {
+                size: 70mm 45mm;
+                margin: 0;
+            }
+            body {
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                margin: 0;
+                padding: 4mm;
+                box-sizing: border-box;
+                background: white;
+                color: #0f172a;
+            }
+            .sticker-card {
+                border: 2px solid #0f172a;
+                border-radius: 4px;
+                padding: 3mm;
+                height: 37mm;
+                box-sizing: border-box;
+                display: flex;
+                flex-direction: column;
+                justify-content: space-between;
+            }
+            .header {
+                border-bottom: 1px solid #cbd5e1;
+                padding-bottom: 1.5mm;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+            }
+            .company {
+                font-size: 8pt;
+                font-weight: 800;
+                text-transform: uppercase;
+                letter-spacing: 0.5px;
+                color: #1e293b;
+                max-width: 38mm;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .tag-badge {
+                font-family: monospace;
+                font-size: 8.5pt;
+                font-weight: 900;
+                background: #0f172a;
+                color: #ffffff;
+                padding: 1px 4px;
+                border-radius: 3px;
+            }
+            .content {
+                display: flex;
+                gap: 3mm;
+                align-items: center;
+                margin: 1.5mm 0;
+            }
+            .qr-box {
+                flex-shrink: 0;
+                width: 19mm;
+                height: 19mm;
+            }
+            .qr-box img {
+                width: 100%;
+                height: 100%;
+                object-fit: contain;
+                display: block;
+            }
+            .info {
+                flex: 1;
+                font-size: 7pt;
+                line-height: 1.25;
+                min-width: 0;
+            }
+            .asset-name {
+                font-size: 8pt;
+                font-weight: 700;
+                color: #0f172a;
+                margin-bottom: 1mm;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .meta-row {
+                color: #475569;
+                margin-bottom: 0.5mm;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .meta-bold {
+                font-weight: 600;
+                color: #1e293b;
+            }
+            .footer {
+                border-top: 1px dashed #cbd5e1;
+                padding-top: 1mm;
+                display: flex;
+                justify-content: space-between;
+                font-size: 6pt;
+                color: #64748b;
+                font-weight: 600;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="sticker-card">
+            <div class="header">
+                <div class="company">${companyName}</div>
+                <div class="tag-badge">${asset.assetTag || 'TAG'}</div>
+            </div>
+            <div class="content">
+                <div class="qr-box">
+                    ${qrCodeUrl ? `<img src="${qrCodeUrl}" alt="QR" />` : '<div style="font-size:6pt;text-align:center;padding-top:6mm;">NO QR</div>'}
+                </div>
+                <div class="info">
+                    <div class="asset-name">${asset.name || 'Unnamed Asset'}</div>
+                    <div class="meta-row">Type: <span class="meta-bold">${asset.category || asset.assetType || '—'}</span></div>
+                    ${(asset.make || asset.model) ? `<div class="meta-row">Model: <span class="meta-bold">${[asset.make, asset.model].filter(Boolean).join(' ')}</span></div>` : ''}
+                    ${asset.serialNumber ? `<div class="meta-row">S/N: <span class="meta-bold" style="font-family:monospace;">${asset.serialNumber}</span></div>` : ''}
+                    <div class="meta-row">Loc: <span class="meta-bold">${asset.branch?.name || asset.branchName || 'Main'}</span></div>
+                </div>
+            </div>
+            <div class="footer">
+                <span>PROPERTY OF ${companyName.toUpperCase()}</span>
+                <span>STATUS: ${(asset.status || 'ACTIVE').toUpperCase()}</span>
+            </div>
+        </div>
+    </body>
+    </html>
+    `;
+
+    executePrint(html);
+};
+
+export const printAssetReport = (assets = [], summary = {}, passedSettings) => {
+    const s = passedSettings || JSON.parse(localStorage.getItem('inventory_billing_settings') || '{}');
+    const companyName = s.companyName || 'Company Name';
+    const address = [s.address, s.city, s.state].filter(Boolean).join(', ');
+    const phone = [s.phone1, s.phone2].filter(Boolean).join(' / ');
+    const gst = s.gstNumber ? `GSTIN: ${s.gstNumber}` : '';
+    const printDate = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+
+    const totalCost = assets.reduce((sum, a) => sum + (Number(a.purchaseCost) || 0), 0);
+    const totalCurrentVal = assets.reduce((sum, a) => sum + (Number(a.currentValue) || Number(a.purchaseCost) || 0), 0);
+    const totalMaint = assets.reduce((sum, a) => sum + (a.maintenanceLogs || []).reduce((ms, l) => ms + (Number(l.cost) || 0), 0), 0);
+
+    const rowsHtml = assets.map((a) => `
+        <tr style="border-bottom: 1px solid #e2e8f0; font-size: 8.5pt;">
+            <td style="padding: 6px 8px; font-weight: bold; color: #4f46e5; font-family: monospace;">${a.assetTag || '—'}</td>
+            <td style="padding: 6px 8px;">
+                <div style="font-weight: 700; color: #0f172a;">${a.name}</div>
+                <div style="font-size: 7.5pt; color: #64748b;">${[a.make, a.model].filter(Boolean).join(' · ')}</div>
+            </td>
+            <td style="padding: 6px 8px; color: #334155;">${a.category || a.assetType}</td>
+            <td style="padding: 6px 8px; color: #334155;">${a.branch?.name || '—'}</td>
+            <td style="padding: 6px 8px; color: #334155;">${a.assignee?.name || '<i style="color:#94a3b8">Unassigned</i>'}</td>
+            <td style="padding: 6px 8px; text-align: center;">
+                <span style="display:inline-block; padding: 2px 6px; border-radius: 9999px; font-size: 7pt; font-weight: 700; background: ${a.status === 'Available' ? '#dcfce7; color: #15803d;' : a.status === 'Assigned' ? '#dbeafe; color: #1d4ed8;' : '#fef9c3; color: #a16207;'}">${a.status}</span>
+            </td>
+            <td style="padding: 6px 8px; text-align: right; font-weight: 600; color: #0f172a;">₹${(a.purchaseCost || 0).toLocaleString('en-IN')}</td>
+            <td style="padding: 6px 8px; text-align: right; font-weight: 700; color: #10b981;">₹${(a.currentValue || a.purchaseCost || 0).toLocaleString('en-IN')}</td>
+            <td style="padding: 6px 8px; text-align: right; color: #f59e0b; font-weight: 600;">₹${(a.maintenanceLogs || []).reduce((sumM, l) => sumM + (l.cost || 0), 0).toLocaleString('en-IN')}</td>
+        </tr>
+    `).join('');
+
+    const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <title>Asset Registry Statement</title>
+        <style>
+            @page { size: A4 portrait; margin: 12mm 10mm; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 0; color: #0f172a; }
+            .header-table { width: 100%; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+            .company-name { font-size: 16pt; font-weight: 900; color: #0f172a; text-transform: uppercase; }
+            .report-title { font-size: 13pt; font-weight: 800; color: #4338ca; text-align: right; text-transform: uppercase; letter-spacing: 0.5px; }
+            .meta-text { font-size: 8pt; color: #475569; }
+            .kpi-row { display: flex; gap: 10px; margin-bottom: 14px; }
+            .kpi-box { flex: 1; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px; background: #f8fafc; }
+            .kpi-label { font-size: 7pt; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 2px; }
+            .kpi-val { font-size: 11pt; font-weight: 900; color: #0f172a; }
+            table.data-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+            table.data-table th { background: #0f172a; color: white; padding: 7px 8px; text-align: left; font-size: 7.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+            table.data-table th.right { text-align: right; }
+            table.data-table th.center { text-align: center; }
+            .footer { margin-top: 14px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 7.5pt; color: #64748b; display: flex; justify-content: space-between; }
+        </style>
+    </head>
+    <body>
+        <table class="header-table">
+            <tr>
+                <td style="vertical-align: top;">
+                    <div class="company-name">${companyName}</div>
+                    <div class="meta-text">${address}</div>
+                    <div class="meta-text">${phone ? 'Phone: ' + phone : ''} ${gst ? ' | ' + gst : ''}</div>
+                </td>
+                <td style="vertical-align: top; text-align: right;">
+                    <div class="report-title">Fixed Asset Registry</div>
+                    <div class="meta-text">Generated: ${printDate}</div>
+                    <div class="meta-text">Total Records: <strong>${assets.length}</strong></div>
+                </td>
+            </tr>
+        </table>
+
+        <div class="kpi-row">
+            <div class="kpi-box">
+                <div class="kpi-label">Total Assets</div>
+                <div class="kpi-val">${assets.length} Units</div>
+            </div>
+            <div class="kpi-box">
+                <div class="kpi-label">Initial Capital Cost</div>
+                <div class="kpi-val">₹${totalCost.toLocaleString('en-IN')}</div>
+            </div>
+            <div class="kpi-box">
+                <div class="kpi-label">Current Book Value</div>
+                <div class="kpi-val" style="color: #059669;">₹${totalCurrentVal.toLocaleString('en-IN')}</div>
+            </div>
+            <div class="kpi-box">
+                <div class="kpi-label">Accumulated Maintenance</div>
+                <div class="kpi-val" style="color: #d97706;">₹${totalMaint.toLocaleString('en-IN')}</div>
+            </div>
+        </div>
+
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Tag</th>
+                    <th>Asset Description</th>
+                    <th>Category</th>
+                    <th>Location</th>
+                    <th>Assignee</th>
+                    <th class="center">Status</th>
+                    <th class="right">Purchase Cost</th>
+                    <th class="right">Book Value</th>
+                    <th class="right">Maint. Spend</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${rowsHtml}
+            </tbody>
+            <tfoot>
+                <tr style="background: #f1f5f9; font-weight: 800; border-top: 2px solid #0f172a; font-size: 8.5pt;">
+                    <td colspan="6" style="padding: 8px; text-align: right;">TOTALS:</td>
+                    <td style="padding: 8px; text-align: right;">₹${totalCost.toLocaleString('en-IN')}</td>
+                    <td style="padding: 8px; text-align: right; color: #059669;">₹${totalCurrentVal.toLocaleString('en-IN')}</td>
+                    <td style="padding: 8px; text-align: right; color: #d97706;">₹${totalMaint.toLocaleString('en-IN')}</td>
+                </tr>
+            </tfoot>
+        </table>
+
+        <div class="footer">
+            <span>System Generated Asset Audit Statement</span>
+            <span>Confidential - For Internal Use Only</span>
+        </div>
+    </body>
+    </html>
+    `;
+
+    executePrint(html);
+};
