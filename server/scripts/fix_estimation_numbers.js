@@ -12,7 +12,7 @@ dotenv.config({ path: path.join(__dirname, '../.env') });
 import { appConn } from '../config/db.js';
 import SalesOrder from '../models/SalesOrder.js';
 import CustomerLedger from '../models/CustomerLedger.js';
-import { getNextSequenceValue } from '../utils/sequence.js';
+import { getNextSalesOrderNumber } from '../controllers/salesOrderController.js';
 
 const fixEstimationNumbers = async () => {
     try {
@@ -36,8 +36,7 @@ const fixEstimationNumbers = async () => {
             
             while (!assigned && retries < 10) {
                 try {
-                    const seq = await getNextSequenceValue('INV', order.tenantId);
-                    newOrderNumber = `${seq}`;
+                    newOrderNumber = await getNextSalesOrderNumber(order.tenantId, false);
                     order.orderNumber = newOrderNumber;
                     await order.save();
                     assigned = true;

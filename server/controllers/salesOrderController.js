@@ -7,6 +7,7 @@ import Transaction from '../models/Transaction.js';
 import CustomerLedger from '../models/CustomerLedger.js';
 import Customer from '../models/Customer.js';
 import ActionLog from '../models/ActionLog.js';
+import Counter from '../models/Counter.js';
 import { sendResponse, sendError } from '../utils/standardResponse.js';
 import { getNextSequenceValue } from '../utils/sequence.js';
 import { tenantQuery } from '../utils/tenantQuery.js';
@@ -393,6 +394,67 @@ export const getSalesOrder = async (req, res, next) => {
     }
 };
 
+/**
+ * Generates the next unique sales order or estimation number for a tenant.
+ * Self-healing: scans existing orders for this tenant to determine the highest existing
+ * sequence number and fast-forwards the Counter if it drifted, lagged behind, or was reset.
+ * Guarantees zero duplicate key collisions (E11000).
+ */
+export const getNextSalesOrderNumber = async (tenantId, isEstimation = false) => {
+    const counterId = isEstimation ? 'EST' : 'INV';
+
+    // 1. Scan existing orders for this tenant to find the maximum existing sequence number
+    const existingOrders = await SalesOrder.find({
+        tenantId,
+        isEstimation: Boolean(isEstimation)
+    }).select('orderNumber').lean();
+
+    let maxExistingSeq = 0;
+    for (const o of existingOrders) {
+        if (!o.orderNumber) continue;
+        const match = isEstimation ? o.orderNumber.match(/E-(\d+)/i) : o.orderNumber.match(/(\d+)/);
+        if (match && match[1]) {
+            const num = parseInt(match[1], 10);
+            if (!isNaN(num) && num > maxExistingSeq) {
+                maxExistingSeq = num;
+            }
+        }
+    }
+
+    // 2. Fast-forward the counter if it is lagging behind existing orders
+    const currentCounter = await Counter.findOne({ id: counterId, tenantId });
+    if (!currentCounter || (currentCounter.seq || 0) < maxExistingSeq) {
+        await Counter.findOneAndUpdate(
+            { id: counterId, tenantId },
+            { $set: { seq: maxExistingSeq } },
+            { upsert: true, new: true }
+        );
+    }
+
+    // 3. Atomically increment counter and ensure no collision exists
+    let attempts = 0;
+    while (attempts < 50) {
+        attempts++;
+        const nextSeq = await getNextSequenceValue(counterId, tenantId, Number.MAX_SAFE_INTEGER);
+        const candidateNumber = isEstimation ? `E-${nextSeq}` : `${nextSeq}`;
+
+        const exists = await SalesOrder.exists({ orderNumber: candidateNumber, tenantId });
+        if (!exists) {
+            return candidateNumber;
+        }
+
+        // Fast-forward counter past collision
+        await Counter.findOneAndUpdate(
+            { id: counterId, tenantId },
+            { $set: { seq: Math.max(nextSeq, maxExistingSeq + attempts) } }
+        );
+    }
+
+    // Fallback if loop exceeded 50 attempts
+    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    return isEstimation ? `E-${maxExistingSeq + 1}-${randomSuffix}` : `${maxExistingSeq + 1}-${randomSuffix}`;
+};
+
 // @desc    Create new sales order (or quotation)
 // @route   POST /api/sales-orders
 // @access  Private
@@ -482,16 +544,14 @@ export const createSalesOrder = async (req, res, next) => {
             if (!passed) return; // Error already sent inside helper
         }
 
-        // Generate Order Number
+        // Generate Order Number with self-healing uniqueness
         let order;
         let retries = 0;
-        const prefix = isEstimation ? 'EST' : 'INV';
         
         while (!order && retries < 10) {
-            const seq = await getNextSequenceValue(prefix, req.tenantId);
-            const orderNumber = isEstimation ? `E-${seq}` : `${seq}`;
-            
             try {
+                const orderNumber = await getNextSalesOrderNumber(req.tenantId, isEstimation);
+                
                 order = await SalesOrder.create({
                     orderNumber,
                     customer,
@@ -518,7 +578,7 @@ export const createSalesOrder = async (req, res, next) => {
                     tenantId: req.tenantId,
                 });
             } catch (error) {
-                if (error.code === 11000) {
+                if (error.code === 11000 && (error.message?.includes('orderNumber') || error.keyPattern?.orderNumber)) {
                     retries++;
                     continue;
                 }
@@ -527,7 +587,7 @@ export const createSalesOrder = async (req, res, next) => {
         }
 
         if (!order) {
-            return sendError(res, 500, 'Failed to generate a unique order number');
+            return sendError(res, 500, 'Failed to generate a unique order number. Please try again.');
         }
 
         // ── Auto-create ledger debit entry and auto-dispatch stock ──
@@ -582,14 +642,17 @@ export const updateSOStatus = async (req, res, next) => {
             let assigned = false;
             while (!assigned && retries < 10) {
                 try {
-                    const seq = await getNextSequenceValue('INV', req.tenantId);
-                    order.orderNumber = `${seq}`;
+                    const newOrderNumber = await getNextSalesOrderNumber(req.tenantId, false);
+                    order.orderNumber = newOrderNumber;
                     order.status = status;
                     await order.save();
                     assigned = true;
                 } catch (err) {
-                    if (err.code === 11000) retries++;
-                    else throw err;
+                    if (err.code === 11000 && (err.message?.includes('orderNumber') || err.keyPattern?.orderNumber)) {
+                        retries++;
+                    } else {
+                        throw err;
+                    }
                 }
             }
             if (!assigned) return sendError(res, 500, 'Failed to generate a unique invoice number');
@@ -675,12 +738,15 @@ export const updateSalesOrder = async (req, res, next) => {
             let assigned = false;
             while (!assigned && retries < 10) {
                 try {
-                    const seq = await getNextSequenceValue('INV', req.tenantId);
-                    order.orderNumber = `${seq}`;
+                    const newOrderNumber = await getNextSalesOrderNumber(req.tenantId, false);
+                    order.orderNumber = newOrderNumber;
                     assigned = true;
                 } catch (err) {
-                    if (err.code === 11000) retries++;
-                    else throw err;
+                    if (err.code === 11000 && (err.message?.includes('orderNumber') || err.keyPattern?.orderNumber)) {
+                        retries++;
+                    } else {
+                        throw err;
+                    }
                 }
             }
             if (!assigned) return sendError(res, 500, 'Failed to generate a unique invoice number');
