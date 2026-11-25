@@ -259,8 +259,19 @@ export const InventoryProvider = ({ children }) => {
                     updatedRow.stockUnit = 'boxes';
                 }
             }
-            // CRITICAL: For tiles, total is ALWAYS totalSqFt × ratePerSqft
-            updatedRow.total = Number((updatedRow.totalSqFt * price).toFixed(2));
+            // CRITICAL: For tiles, total depends on billingUnit:
+            //   sqft  → totalSqFt × price  (rate per sqft)
+            //   boxes → boxCount × price   (rate per box, e.g. box-price tiles)
+            //   qty   → totalPcs × price   (rate per piece)
+            // This MUST mirror the switch logic in server/models/SalesOrder.js pre('validate').
+            if (billingUnit === 'sqft') {
+                updatedRow.total = Number((updatedRow.totalSqFt * price).toFixed(2));
+            } else if (billingUnit === 'boxes') {
+                updatedRow.total = Number((updatedRow.boxCount * price).toFixed(2));
+            } else {
+                // 'qty' / pieces
+                updatedRow.total = Number((updatedRow.totalPcs * price).toFixed(2));
+            }
         } else {
             // Standard Logic: Qty * Price
             // Covers: generic, retail, electronics, medical, machinery — all piece-based industries

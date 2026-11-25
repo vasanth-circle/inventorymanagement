@@ -147,40 +147,53 @@ const salesOrderSchema = new mongoose.Schema({
 });
 
 // Calculate line item totals before saving
-  salesOrderSchema.pre('validate', function (next) {
-    // Compute line item total based on billing unit
+salesOrderSchema.pre('validate', function (next) {
+    // Compute line item total based on billing unit.
+    // This logic MUST stay in sync with calculateItemValues() in
+    // client/src/context/InventoryContext.jsx so the frontend display
+    // and server-stored value always agree.
+    //
+    //   sqft  → totalSqFt × price  (rate is per sqft)
+    //   boxes → boxCount  × price  (rate is per box)
+    //   pieces/default → quantity  × price
     this.items.forEach(item => {
-      let lineTotal = 0;
-      // Determine which quantity field to use
-      switch ((item.billingUnit || 'pieces').toLowerCase()) {
-        case 'sqft':
-          lineTotal = (item.totalSqFt || 0) * (item.price || 0);
-          break;
-        case 'boxes':
-          lineTotal = (item.boxCount || 0) * (item.price || 0);
-          break;
-        default: // pieces or any other unit
-          lineTotal = (item.quantity || 0) * (item.price || 0);
-      }
-      item.total = lineTotal;
+        let lineTotal = 0;
+        const billingUnit = (item.billingUnit || 'pieces').toLowerCase();
+
+        switch (billingUnit) {
+            case 'sqft':
+                lineTotal = (item.totalSqFt || 0) * (item.price || 0);
+                break;
+            case 'boxes':
+                lineTotal = (item.boxCount || 0) * (item.price || 0);
+                break;
+            default: // 'pieces', 'pcs', 'nos', 'qty', or any other unit
+                lineTotal = (item.quantity || 0) * (item.price || 0);
+        }
+
+        // Round to 2 decimal places to avoid floating-point noise
+        item.total = Math.round(lineTotal * 100) / 100;
     });
 
     // Sum up all line totals
-    this.itemsTotal = this.items.reduce((sum, item) => sum + (item.total || 0), 0);
-    
-    // Final Amount = Items + Loading + Transport + Tax + OldBalance - Discount - Advance
-    this.totalAmount = (
-        this.itemsTotal + 
-        (Number(this.loadingCharges) || 0) + 
-        (Number(this.unloadingCharges) || 0) + 
-        (Number(this.transportCharges) || 0) + 
-        (Number(this.taxAmount) || 0) + 
-        (Number(this.roundOffAmount) || 0) + 
+    this.itemsTotal = Math.round(
+        this.items.reduce((sum, item) => sum + (item.total || 0), 0) * 100
+    ) / 100;
+
+    // Final Amount = Items + Loading + Unloading + Transport + Tax + RoundOff + OldBalance
+    //              - Discount - Advance
+    this.totalAmount = Math.round((
+        this.itemsTotal +
+        (Number(this.loadingCharges) || 0) +
+        (Number(this.unloadingCharges) || 0) +
+        (Number(this.transportCharges) || 0) +
+        (Number(this.taxAmount) || 0) +
+        (Number(this.roundOffAmount) || 0) +
         (Number(this.oldBalance) || 0) -
         (Number(this.discountAmount) || 0) -
         (Number(this.advanceAmount) || 0)
-    );
-    
+    ) * 100) / 100;
+
     next();
 });
 

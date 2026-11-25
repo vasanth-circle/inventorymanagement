@@ -765,19 +765,11 @@ export const updateSalesOrder = async (req, res, next) => {
         if (customerType !== undefined) order.customerType = customerType;
         if (referredBy !== undefined) order.referredBy = referredBy;
 
-        // totalAmount calculation
-        const itemsTotal = order.items.reduce((sum, item) => sum + (item.total || 0), 0);
-        order.totalAmount = (
-            itemsTotal + 
-            Number(order.loadingCharges) + 
-            Number(order.unloadingCharges || 0) +
-            Number(order.transportCharges) + 
-            Number(order.taxAmount) + 
-            Number(order.oldBalance) -
-            Number(order.discountAmount || 0) -
-            Number(order.advanceAmount) +
-            Number(order.roundOffAmount || 0)
-        );
+        // NOTE: Do NOT manually set totalAmount here.
+        // The Mongoose pre('validate') hook on SalesOrder recalculates itemsTotal
+        // and totalAmount from scratch on every save(), ensuring a single source
+        // of truth. Any manual override here would be silently overwritten by the
+        // hook anyway — and can diverge if the hook logic is updated.
 
         await order.save();
 
