@@ -54,6 +54,7 @@ export const getItems = async (req, res, next) => {
             category = '',
             status = '',
             location = '',
+            size = '',
             sortBy = 'createdAt',
             sortOrder = 'desc'
         } = req.query;
@@ -85,6 +86,20 @@ export const getItems = async (req, res, next) => {
             } else {
                 // Case-insensitive match so 'Goodown' matches 'GOODOWN' stored in DB
                 andConditions.push({ location: { $regex: new RegExp(`^${location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
+            }
+        }
+
+        // Filter by size
+        if (size) {
+            if (size === 'empty_size') {
+                andConditions.push({
+                    $or: [{ size: null }, { size: '' }, { size: { $exists: false } }]
+                });
+            } else {
+                const escapedSize = size
+                    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                    .replace(/[x*×]/gi, '[x*×]');
+                andConditions.push({ size: { $regex: new RegExp(`^${escapedSize}$`, 'i') } });
             }
         }
 

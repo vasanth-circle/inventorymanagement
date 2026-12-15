@@ -15,6 +15,7 @@ const Inventory = () => {
         category: '',
         status: '',
         location: '',
+        size: '',
         page: 1,
         limit: 10,
     });
@@ -202,6 +203,17 @@ const Inventory = () => {
                         )}
                     </div>
                 ))}
+                {Number(formData.sqFtPerPc) > 0 && (
+                    <div className="md:col-span-2 flex items-center justify-between px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs">
+                        <span className="font-semibold text-emerald-800">Box Coverage (Sq.Ft / Box)</span>
+                        <span className="font-black text-emerald-700">
+                            {((Number(formData.pcsPerBox) || 1) * Number(formData.sqFtPerPc)).toFixed(3)} sq.ft
+                            <span className="ml-1.5 font-normal text-emerald-600">
+                                ({Number(formData.pcsPerBox) || 1} pcs × {Number(formData.sqFtPerPc)} sq.ft)
+                            </span>
+                        </span>
+                    </div>
+                )}
             </div>
         );
     };
@@ -436,7 +448,7 @@ const Inventory = () => {
 
             {/* Filters */}
             <div className="bg-white rounded-lg shadow-md p-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-2">Search</label>
                         <input
@@ -486,6 +498,21 @@ const Inventory = () => {
                             <option value="empty_location">Empty (No Location)</option>
                             {locations.map(loc => (
                                 <option key={loc._id} value={loc.name}>{loc.name}</option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">Size</label>
+                        <select
+                            value={filters.size || ''}
+                            onChange={(e) => setFilters({ ...filters, size: e.target.value, page: 1 })}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
+                        >
+                            <option value="">All Sizes</option>
+                            <option value="empty_size">Empty (No Size)</option>
+                            {sizes.map(s => (
+                                <option key={s._id} value={s.name}>{s.name}</option>
                             ))}
                         </select>
                     </div>
@@ -558,6 +585,11 @@ const Inventory = () => {
                                                         {item.size && (
                                                             <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-600 border border-purple-100 uppercase tracking-tighter">
                                                                 {item.size}
+                                                            </span>
+                                                        )}
+                                                        {item.sqFtPerPc > 0 && (
+                                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase tracking-tighter">
+                                                                {((item.pcsPerBox || 1) * item.sqFtPerPc).toFixed(2)} SQ.FT/BOX
                                                             </span>
                                                         )}
                                                         {item.hsn && (
@@ -661,7 +693,14 @@ const Inventory = () => {
                                                 </div>
                                                 
                                                 <h4 className="text-sm font-black text-gray-900 leading-tight mb-1 truncate">{item.name}</h4>
-                                                <div className="text-[10px] text-gray-400 font-mono mb-3">Unit: {item.unitType?.toUpperCase() || 'BOX'}</div>
+                                                <div className="text-[10px] text-gray-400 font-mono mb-3">
+                                                    Unit: {item.unitType?.toUpperCase() || 'BOX'}
+                                                    {item.sqFtPerPc > 0 && (
+                                                        <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
+                                                            {((item.pcsPerBox || 1) * item.sqFtPerPc).toFixed(2)} SQ.FT/BOX
+                                                        </span>
+                                                    )}
+                                                </div>
 
                                                 <div className="flex items-end justify-between">
                                                     <div>
