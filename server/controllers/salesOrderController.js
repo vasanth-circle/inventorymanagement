@@ -354,20 +354,27 @@ export const getSalesOrders = async (req, res, next) => {
             ];
         }
 
-        const orders = await SalesOrder.find(query)
+        const fetchAll = limit === 'all' || Number(limit) === 0;
+        const limitNum = fetchAll ? 0 : Math.max(1, Number(limit) || 10);
+        const pageNum = Math.max(1, Number(page) || 1);
+
+        let ordersQuery = SalesOrder.find(query)
             .populate('customer', 'name companyName phone gstin address')
             .populate({ path: 'user', model: User, select: 'name phone' })
             .populate('items.item', 'name brand size hsn sku barcode unitType sqFtPerPc pcsPerBox')
-            .sort({ [sortBy]: sortOrder === 'asc' ? 1 : -1 })
-            .limit(limit * 1)
-            .skip((page - 1) * limit);
+            .sort({ [sortBy]: sortOrder === 'asc' ? 1 : -1 });
 
+        if (!fetchAll) {
+            ordersQuery = ordersQuery.limit(limitNum).skip((pageNum - 1) * limitNum);
+        }
+
+        const orders = await ordersQuery;
         const total = await SalesOrder.countDocuments(query);
 
         sendResponse(res, 200, {
             orders,
-            totalPages: Math.ceil(total / limit),
-            currentPage: Number(page),
+            totalPages: fetchAll ? 1 : Math.ceil(total / limitNum),
+            currentPage: fetchAll ? 1 : pageNum,
             totalOrders: total
         }, 'Sales orders fetched successfully');
     } catch (error) {

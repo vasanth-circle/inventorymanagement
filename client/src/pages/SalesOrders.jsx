@@ -101,7 +101,7 @@ const SalesOrders = () => {
 
     const fetchOrders = async () => {
         try {
-            const res = await axios.get(`${API_URL}?limit=1000`, {
+            const res = await axios.get(`${API_URL}?limit=all`, {
                 headers: { Authorization: `Bearer ${sessionStorage.getItem('token')}` }
             });
             setOrders(res.data.data?.orders || res.data.orders || []);
