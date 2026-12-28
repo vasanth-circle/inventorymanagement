@@ -548,7 +548,7 @@ export const deleteStockReturn = async (req, res, next) => {
         const tx = await Transaction.findOne({ _id: req.params.id, type: 'return', ...tenantQuery(req) });
         if (!tx) return sendError(res, 404, 'Return transaction not found');
 
-        const itemDoc = await Item.findById(tx.item);
+        const itemDoc = await Item.findOne({ _id: tx.item, ...tenantQuery(req) });
         if (!itemDoc) return sendError(res, 404, 'Item not found');
 
         // Reverse the stock effect
@@ -596,7 +596,7 @@ export const updateStockReturn = async (req, res, next) => {
         const tx = await Transaction.findOne({ _id: req.params.id, type: 'return', ...tenantQuery(req) });
         if (!tx) return sendError(res, 404, 'Return transaction not found');
 
-        const itemDoc = await Item.findById(tx.item);
+        const itemDoc = await Item.findOne({ _id: tx.item, ...tenantQuery(req) });
         if (!itemDoc) return sendError(res, 404, 'Item not found');
 
         const oldQty = tx.quantity || 0;

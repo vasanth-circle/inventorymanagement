@@ -83,6 +83,11 @@ export const checkTenantStatus = async (req, res, next) => {
             }
         } else {
             console.warn('No user or tenantId found in request');
+            return res.status(403).json({
+                success: false,
+                message: 'Tenant context is required for this operation.',
+                code: 'TENANT_MISSING'
+            });
         }
 
         next();

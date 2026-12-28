@@ -78,6 +78,8 @@ export const createVendor = async (req, res, next) => {
 export const updateVendor = async (req, res, next) => {
     try {
         const payload = { ...req.body };
+        delete payload.tenantId;
+        delete payload._id;
         if (payload.linkedCustomerId === '') {
             payload.linkedCustomerId = null;
         }

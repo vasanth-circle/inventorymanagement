@@ -103,6 +103,8 @@ export const createCustomer = async (req, res, next) => {
 export const updateCustomer = async (req, res, next) => {
     try {
         const payload = { ...req.body };
+        delete payload.tenantId;
+        delete payload._id;
         
         // Phone validation
         if (payload.phone) {

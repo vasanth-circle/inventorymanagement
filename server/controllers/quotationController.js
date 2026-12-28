@@ -100,9 +100,13 @@ export const updateQuotation = async (req, res, next) => {
             return sendError(res, 400, 'Cannot save an empty quotation. Please add at least one item.');
         }
 
+        const updatePayload = { ...req.body };
+        delete updatePayload.tenantId;
+        delete updatePayload._id;
+
         const quotation = await Quotation.findOneAndUpdate(
             { _id: req.params.id, ...tenantQuery(req) },
-            req.body,
+            updatePayload,
             { new: true, runValidators: true }
         );
 

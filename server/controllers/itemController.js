@@ -214,6 +214,8 @@ export const updateItem = async (req, res, next) => {
         }
 
         const updateData = { ...req.body };
+        delete updateData.tenantId;
+        delete updateData._id;
 
         // Parse customFields if sent as a string (from FormData)
         if (typeof updateData.customFields === 'string') {
