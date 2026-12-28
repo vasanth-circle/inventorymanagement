@@ -249,9 +249,11 @@ const PurchaseOrders = () => {
                 const selectedItemId = (value && value.target) ? value.target.value : value;
                 const selectedItem = items.find(i => i._id === selectedItemId);
                 if (selectedItem) {
-                    // Look up HSN gstRate for this item
+                    // Look up HSN gstRate for this item; when editing an existing bill, preserve its existing/bill taxRate
                     const hsnEntry = hsnCodes.find(h => h.code === selectedItem.hsn);
-                    let autoTaxRate = hsnEntry ? hsnEntry.gstRate : (formData.taxRate || 0);
+                    let autoTaxRate = editingOrder
+                        ? (newItems[index]?.taxRate ?? formData.taxRate ?? 0)
+                        : (hsnEntry ? hsnEntry.gstRate : (formData.taxRate || 0));
                     
                     const vendorGstin = vendors.find(v => v._id === formData.vendor)?.gstin;
                     if (!vendorGstin) autoTaxRate = 0;

@@ -162,6 +162,10 @@ const CombinedLedger = () => {
     const netBalance = data?.netBalance ?? 0;
     const bbf = data?.bbf ?? 0;
     const { salesDebitTotal = 0, salesCreditTotal = 0, purchaseCreditTotal = 0, purchaseDebitTotal = 0 } = data || {};
+    const vendorOpening = !from ? (vendor?.openingBalance || 0) : 0;
+    const customerOpening = !from ? (customer?.openingBalance || 0) : 0;
+    const totalDebitInclBbf = (bbf > 0 ? bbf : 0) + combinedLedger.reduce((s, e) => s + (e.combinedDebit || 0), 0);
+    const totalCreditInclBbf = (bbf < 0 ? Math.abs(bbf) : 0) + combinedLedger.reduce((s, e) => s + (e.combinedCredit || 0), 0);
 
     const entryStyle = (source, type) => {
         if (source === 'purchase') {
@@ -247,16 +251,31 @@ const CombinedLedger = () => {
                         <p className={`text-sm mt-1 font-bold ${netBalance > 0 ? 'text-emerald-700' : netBalance < 0 ? 'text-red-700' : 'text-gray-500'}`}>
                             {netBalance > 0 ? '✅ Party owes YOU — Net Receivable (Dr)' : netBalance < 0 ? '⚠️ You owe PARTY — Net Payable (Cr)' : '✔ Fully Settled'}
                         </p>
+                        {bbf !== 0 && (
+                            <p className="text-xs mt-1.5 text-gray-600 font-medium">
+                                {from ? 'B/F' : 'Opening Bal'}: ₹{fmt(Math.abs(bbf))} {bbf >= 0 ? 'Dr' : 'Cr'} &nbsp;|&nbsp; Period Net: ₹{fmt(Math.abs(netBalance - bbf))} {(netBalance - bbf) >= 0 ? 'Dr' : 'Cr'}
+                            </p>
+                        )}
                     </div>
                     <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 shadow-sm">
                         <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Sales (Billed)</p>
                         <p className="text-2xl font-black mt-1 text-emerald-600">₹{fmt(salesDebitTotal)}</p>
                         <p className="text-xs mt-1 text-emerald-700">Received: ₹{fmt(salesCreditTotal)}</p>
+                        {customerOpening !== 0 && (
+                            <p className="text-[11px] mt-0.5 text-gray-600 font-medium">
+                                Opening: ₹{fmt(customerOpening)} (Total: ₹{fmt(salesDebitTotal + customerOpening)})
+                            </p>
+                        )}
                     </div>
                     <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 shadow-sm">
                         <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Purchase (Billed)</p>
                         <p className="text-2xl font-black mt-1 text-orange-600">₹{fmt(purchaseCreditTotal)}</p>
                         <p className="text-xs mt-1 text-orange-700">Paid: ₹{fmt(purchaseDebitTotal)}</p>
+                        {vendorOpening !== 0 && (
+                            <p className="text-[11px] mt-0.5 text-gray-600 font-medium">
+                                Opening: ₹{fmt(vendorOpening)} (Total: ₹{fmt(purchaseCreditTotal + vendorOpening)})
+                            </p>
+                        )}
                     </div>
                 </div>
             )}
@@ -376,10 +395,18 @@ const CombinedLedger = () => {
                                     );
                                 })}
                             </tbody>
-                            {combinedLedger.length > 0 && (
+                            {(combinedLedger.length > 0 || bbf !== 0) && (
                                 <tfoot>
                                     <tr className="bg-gray-100 border-t-2 border-gray-300">
-                                        <td colSpan={7} className="px-4 py-3 font-bold text-gray-700 text-sm">Net Closing Balance</td>
+                                        <td colSpan={5} className="px-4 py-3 font-bold text-gray-700 text-sm">
+                                            Totals (incl. {from ? 'B/F' : 'Opening'}) &amp; Net Closing Balance
+                                        </td>
+                                        <td className="px-4 py-3 text-right font-black text-sm text-emerald-700">
+                                            ₹{fmt(totalDebitInclBbf)}
+                                        </td>
+                                        <td className="px-4 py-3 text-right font-black text-sm text-red-600">
+                                            ₹{fmt(totalCreditInclBbf)}
+                                        </td>
                                         <td className="px-4 py-3 text-right">
                                             <span className={`text-base font-black ${netBalance > 0 ? 'text-emerald-600' : netBalance < 0 ? 'text-red-600' : 'text-gray-500'}`}>
                                                 ₹{fmt(Math.abs(netBalance))}
