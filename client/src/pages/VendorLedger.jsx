@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../utils/api';
 import { toast } from 'react-hot-toast';
 import FullScreenModal from '../components/FullScreenModal';
+import InlineCombinedLedger from '../components/InlineCombinedLedger';
 import { printTallyLedger, printPaymentReceipt } from '../utils/printTemplates';
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -96,6 +97,7 @@ const VendorLedger = () => {
     const [from, setFrom] = useState('');
     const [to, setTo] = useState('');
     const [settings, setSettings] = useState(null);
+    const [viewMode, setViewMode] = useState('single'); // 'single' | 'combined' (draft)
     
     // Payment modal state
     const [payModal, setPayModal] = useState(false);
@@ -349,20 +351,38 @@ const VendorLedger = () => {
 
             {/* Combined Ledger Banner — shown when vendor is linked to a customer */}
             {vendor?.linkedCustomerId && (
-                <div className="flex items-center justify-between bg-purple-50 border border-purple-200 rounded-xl px-5 py-3 gap-3">
+                <div className="flex flex-wrap items-center justify-between bg-purple-50 border border-purple-200 rounded-xl px-5 py-3 gap-3">
                     <div className="flex items-center gap-2">
                         <span className="text-purple-600 text-lg">🔗</span>
                         <div>
                             <p className="text-sm font-bold text-purple-800">This vendor is also a Customer</p>
-                            <p className="text-xs text-purple-600">View both Sales and Purchase transactions together with a single net balance.</p>
+                            <p className="text-xs text-purple-600">Switch between Vendor Only and Combined (Sales + Purchase) right here.</p>
                         </div>
                     </div>
-                    <button
-                        onClick={() => navigate(`/combined-ledger/${selectedVendorId}`)}
-                        className="shrink-0 px-4 py-2 bg-purple-600 text-white text-sm font-bold rounded-lg hover:bg-purple-700 transition-colors shadow"
-                    >
-                        View Combined Ledger →
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex bg-white border border-purple-200 rounded-lg p-0.5 shadow-sm">
+                            <button
+                                type="button"
+                                onClick={() => setViewMode('single')}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${viewMode === 'single' ? 'bg-purple-600 text-white' : 'text-purple-700 hover:bg-purple-50'}`}
+                            >
+                                📦 Vendor Only
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setViewMode('combined')}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${viewMode === 'combined' ? 'bg-purple-600 text-white' : 'text-purple-700 hover:bg-purple-50'}`}
+                            >
+                                🔗 Combined (Sales + Purchase)
+                            </button>
+                        </div>
+                        <button
+                            onClick={() => navigate(`/combined-ledger/${selectedVendorId}`)}
+                            className="shrink-0 px-3 py-1.5 bg-purple-100 text-purple-800 text-xs font-bold rounded-lg hover:bg-purple-200 transition-colors"
+                        >
+                            Full Page →
+                        </button>
+                    </div>
                 </div>
             )}
 
@@ -394,6 +414,10 @@ const VendorLedger = () => {
                 </div>
             </div>
 
+            {viewMode === 'combined' && vendor?.linkedCustomerId ? (
+                <InlineCombinedLedger vendorId={selectedVendorId} from={from} to={to} />
+            ) : (
+            <>
             {/* Balance Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className={`rounded-xl p-5 shadow-sm border ${balance > 0 ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'}`}>
@@ -543,6 +567,8 @@ const VendorLedger = () => {
                     </div>
                 )}
             </div>
+            </>
+            )}
 
             {/* Payment Modal */}
             {payModal && (

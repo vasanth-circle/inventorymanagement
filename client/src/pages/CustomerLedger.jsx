@@ -5,6 +5,7 @@ import { toast } from 'react-hot-toast';
 import { printTallyLedger, printPaymentReceipt } from '../utils/printTemplates';
 import { AuthContext } from '../context/AuthContext';
 import FullScreenModal from '../components/FullScreenModal';
+import InlineCombinedLedger from '../components/InlineCombinedLedger';
 const api = (path, opts = {}) =>
     axios({ url: `/api${path}`, ...opts, headers: { Authorization: `Bearer ${sessionStorage.getItem('token')}`, ...opts.headers } });
 
@@ -102,6 +103,7 @@ const CustomerLedger = () => {
     const [to, setTo] = useState('');
     const [settings, setSettings] = useState(null);
     const [linkedVendor, setLinkedVendor] = useState(null);
+    const [viewMode, setViewMode] = useState('single'); // 'single' | 'combined' (draft)
 
     const effectiveRole = user?.appRoles?.inventory || user?.role;
     const canRecordPayment = ['admin', 'manager', 'tenant_owner', 'tenant_admin', 'accounts', 'sales_person', 'sales person', 'sales_user', 'sales user'].includes(effectiveRole) || ['admin', 'manager', 'tenant_owner', 'tenant_admin', 'super_admin', 'sales_person'].includes(user?.role);
@@ -427,23 +429,62 @@ const CustomerLedger = () => {
             </div>
 
             {linkedVendor && (
-                <div className="flex items-center justify-between bg-purple-50 border border-purple-200 rounded-xl px-5 py-3 gap-3">
+                <div className="flex flex-wrap items-center justify-between bg-purple-50 border border-purple-200 rounded-xl px-5 py-3 gap-3">
                     <div className="flex items-center gap-2">
                         <span className="text-purple-600 text-lg">🔗</span>
                         <div>
                             <p className="text-sm font-bold text-purple-800">This customer is also a Vendor</p>
-                            <p className="text-xs text-purple-600">View both Sales and Purchase transactions together with a single net balance.</p>
+                            <p className="text-xs text-purple-600">Switch between Customer Only and Combined (Sales + Purchase) right here.</p>
                         </div>
                     </div>
-                    <button
-                        onClick={() => navigate(`/combined-ledger/${linkedVendor._id}`)}
-                        className="shrink-0 px-4 py-2 bg-purple-600 text-white text-sm font-bold rounded-lg hover:bg-purple-700 transition-colors shadow"
-                    >
-                        View Combined Ledger →
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex bg-white border border-purple-200 rounded-lg p-0.5 shadow-sm">
+                            <button
+                                type="button"
+                                onClick={() => setViewMode('single')}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${viewMode === 'single' ? 'bg-purple-600 text-white' : 'text-purple-700 hover:bg-purple-50'}`}
+                            >
+                                🧾 Customer Only
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setViewMode('combined')}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${viewMode === 'combined' ? 'bg-purple-600 text-white' : 'text-purple-700 hover:bg-purple-50'}`}
+                            >
+                                🔗 Combined (Sales + Purchase)
+                            </button>
+                        </div>
+                        <button
+                            onClick={() => navigate(`/combined-ledger/${linkedVendor._id}`)}
+                            className="shrink-0 px-3 py-1.5 bg-purple-100 text-purple-800 text-xs font-bold rounded-lg hover:bg-purple-200 transition-colors"
+                        >
+                            Full Page →
+                        </button>
+                    </div>
                 </div>
             )}
 
+            <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 flex flex-wrap gap-3 items-end">
+                <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1">From Date</label>
+                    <input type="date" value={from} onChange={e => setFrom(e.target.value)}
+                        className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none" />
+                </div>
+                <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1">To Date</label>
+                    <input type="date" value={to} onChange={e => setTo(e.target.value)}
+                        className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none" />
+                </div>
+                <button onClick={fetchLedger} disabled={!selectedCustomerId} className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-semibold hover:bg-primary-700 disabled:opacity-50">Apply</button>
+                {(from || to) && (
+                    <button onClick={() => { setFrom(''); setTo(''); }} className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50">Clear</button>
+                )}
+            </div>
+
+            {viewMode === 'combined' && linkedVendor ? (
+                <InlineCombinedLedger vendorId={linkedVendor._id} from={from} to={to} />
+            ) : (
+            <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className={`rounded-xl p-5 shadow-sm border ${balance > 0 ? 'bg-orange-50 border-orange-200' : 'bg-green-50 border-green-200'}`}>
                     <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Outstanding Balance</p>
@@ -462,23 +503,6 @@ const CustomerLedger = () => {
                     <p className="text-3xl font-black mt-1 text-green-600">₹{fmt(entries.reduce((s, e) => s + e.credit, 0))}</p>
                     <p className="text-xs mt-1 text-gray-500">{entries.filter(e => e.type === 'payment').length} payments</p>
                 </div>
-            </div>
-
-            <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 flex flex-wrap gap-3 items-end">
-                <div>
-                    <label className="block text-xs font-semibold text-gray-500 mb-1">From Date</label>
-                    <input type="date" value={from} onChange={e => setFrom(e.target.value)}
-                        className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none" />
-                </div>
-                <div>
-                    <label className="block text-xs font-semibold text-gray-500 mb-1">To Date</label>
-                    <input type="date" value={to} onChange={e => setTo(e.target.value)}
-                        className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none" />
-                </div>
-                <button onClick={fetchLedger} disabled={!selectedCustomerId} className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-semibold hover:bg-primary-700 disabled:opacity-50">Apply</button>
-                {(from || to) && (
-                    <button onClick={() => { setFrom(''); setTo(''); }} className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50">Clear</button>
-                )}
             </div>
 
             <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
@@ -613,6 +637,8 @@ const CustomerLedger = () => {
                     </div>
                 )}
             </div>
+            </>
+            )}
 
             {/* Receive Payment Modal */}
             {payModal && (
