@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../utils/api';
 import { toast } from 'react-hot-toast';
+import { exportToCSV } from '../utils/helpers';
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -59,6 +60,7 @@ const CombinedLedger = () => {
     const [loading, setLoading] = useState(false);
     const [from, setFrom] = useState('');
     const [to, setTo] = useState('');
+    const [entryFilter, setEntryFilter] = useState('all'); // 'all' | 'sales' | 'purchase' | 'payment'
 
     useEffect(() => {
         api.get('/vendors?limit=1000').then(res => {
@@ -98,9 +100,80 @@ const CombinedLedger = () => {
         else navigate('/combined-ledger');
     };
 
+    const getTypeLabel = (source, type) => {
+        if (source === 'purchase') {
+            if (type === 'bill') return 'Purchase Bill';
+            if (type === 'payment') return 'Paid to Vendor';
+            return 'Purchase Adj';
+        }
+        if (type === 'bill') return 'Sales Bill';
+        if (type === 'payment') return 'Payment Rcvd';
+        return 'Sales Adj';
+    };
+
+    const vendor = data?.vendor;
+    const customer = data?.customer;
+    const combinedLedger = data?.combinedLedger || [];
+    const netBalance = data?.netBalance ?? 0;
+    const bbf = data?.bbf ?? 0;
+    const { salesDebitTotal = 0, salesCreditTotal = 0, purchaseCreditTotal = 0, purchaseDebitTotal = 0 } = data || {};
+    const vendorOpening = !from ? (vendor?.openingBalance || 0) : 0;
+    const customerOpening = !from ? (customer?.openingBalance || 0) : 0;
+
+    const filteredLedger = combinedLedger.filter(entry => {
+        if (entryFilter === 'sales') return entry.source === 'sales' && entry.type !== 'payment';
+        if (entryFilter === 'purchase') return entry.source === 'purchase' && entry.type !== 'payment';
+        if (entryFilter === 'payment') return entry.type === 'payment';
+        return true;
+    });
+
+    const showBbfRow = entryFilter === 'all' && bbf !== 0;
+    const totalDebitInclBbf = (showBbfRow && bbf > 0 ? bbf : 0) + filteredLedger.reduce((s, e) => s + (e.combinedDebit || 0), 0);
+    const totalCreditInclBbf = (showBbfRow && bbf < 0 ? Math.abs(bbf) : 0) + filteredLedger.reduce((s, e) => s + (e.combinedCredit || 0), 0);
+    const displayClosingBalance = entryFilter === 'all' ? netBalance : (totalDebitInclBbf - totalCreditInclBbf);
+
+    const filterLabelMap = {
+        all: 'All (Total Ledger)',
+        sales: 'Sales Only',
+        purchase: 'Purchase Only',
+        payment: 'Payments Only',
+    };
+
+    const handleExportCSV = () => {
+        if (!data) return;
+        const partyName = (vendor?.companyName || vendor?.name || 'Party').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const rows = [];
+        if (showBbfRow) {
+            rows.push({
+                '#': '—',
+                Date: from ? new Date(from).toLocaleDateString('en-IN') : 'Opening',
+                'Ref No.': 'B/F',
+                Particulars: 'Balance Brought Forward',
+                Type: 'B/F',
+                'Payment Mode': '',
+                'Debit (Dr)': bbf > 0 ? bbf : 0,
+                'Credit (Cr)': bbf < 0 ? Math.abs(bbf) : 0,
+                'Net Balance': `${Math.abs(bbf)} ${bbf >= 0 ? 'Dr' : 'Cr'}`,
+            });
+        }
+        filteredLedger.forEach((e, i) => {
+            rows.push({
+                '#': i + 1,
+                Date: new Date(e.date).toLocaleDateString('en-IN'),
+                'Ref No.': e.refNumber || '-',
+                Particulars: e.description || (e.source === 'purchase' ? 'Purchase transaction' : 'Sales transaction'),
+                Type: getTypeLabel(e.source, e.type),
+                'Payment Mode': e.paymentMode || '',
+                'Debit (Dr)': e.combinedDebit || 0,
+                'Credit (Cr)': e.combinedCredit || 0,
+                'Net Balance': `${Math.abs(e.balance)} ${e.balance >= 0 ? 'Dr' : 'Cr'}`,
+            });
+        });
+        exportToCSV(rows, `Combined_Ledger_${partyName}_${entryFilter}`);
+    };
+
     const handlePrint = () => {
         if (!data) return;
-        const { vendor, customer, combinedLedger, netBalance, bbf } = data;
         const partyName = vendor.companyName || vendor.name;
         const printContent = `<!DOCTYPE html>
 <html>
@@ -115,7 +188,8 @@ const CombinedLedger = () => {
     td{padding:5px 8px;border:1px solid #eee;font-size:11px}
     .purchase{background:#fff8f0}.sales{background:#f0fff8}
     .badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:9px;font-weight:bold}
-    .badge-p{background:#fed7aa;color:#92400e}.badge-s{background:#bbf7d0;color:#065f46}
+    .badge-p-bill{background:#fed7aa;color:#92400e}.badge-p-pay{background:#fde68a;color:#78350f}
+    .badge-s-bill{background:#bbf7d0;color:#065f46}.badge-s-pay{background:#a7f3d0;color:#064e3b}
     .right{text-align:right}.total-row{font-weight:bold;background:#f9fafb}
     .net-pos{color:#16a34a}.net-neg{color:#dc2626}
     @media print{body{margin:0}}
@@ -123,27 +197,35 @@ const CombinedLedger = () => {
 </head>
 <body>
   <h1>Combined Account Statement</h1>
-  <p class="sub">Party: <strong>${partyName}</strong> &nbsp;|&nbsp; As Vendor: ${vendor.name} &nbsp;|&nbsp; As Customer: ${customer.companyName || customer.name}</p>
+  <p class="sub">Party: <strong>${partyName}</strong> &nbsp;|&nbsp; As Vendor: ${vendor.name} &nbsp;|&nbsp; As Customer: ${customer.companyName || customer.name} &nbsp;|&nbsp; View: <strong>${filterLabelMap[entryFilter]}</strong></p>
   <table>
     <thead>
       <tr><th>#</th><th>Date</th><th>Ref No.</th><th>Particulars</th><th>Type</th><th class="right">Debit (Dr)</th><th class="right">Credit (Cr)</th><th class="right">Net Balance</th></tr>
     </thead>
     <tbody>
-      ${bbf !== 0 ? `<tr><td colspan="5" style="font-weight:bold">Balance Brought Forward</td><td class="right">${bbf > 0 ? fmt(bbf) : '&#8212;'}</td><td class="right">${bbf < 0 ? fmt(Math.abs(bbf)) : '&#8212;'}</td><td class="right ${bbf >= 0 ? 'net-pos' : 'net-neg'}">${fmt(Math.abs(bbf))} ${bbf >= 0 ? 'Dr' : 'Cr'}</td></tr>` : ''}
-      ${combinedLedger.map((e, i) => `
+      ${showBbfRow ? `<tr><td colspan="5" style="font-weight:bold">Balance Brought Forward</td><td class="right">${bbf > 0 ? fmt(bbf) : '&#8212;'}</td><td class="right">${bbf < 0 ? fmt(Math.abs(bbf)) : '&#8212;'}</td><td class="right ${bbf >= 0 ? 'net-pos' : 'net-neg'}">${fmt(Math.abs(bbf))} ${bbf >= 0 ? 'Dr' : 'Cr'}</td></tr>` : ''}
+      ${filteredLedger.map((e, i) => {
+          const typeLabel = getTypeLabel(e.source, e.type);
+          const badgeClass = e.source === 'purchase'
+              ? (e.type === 'payment' ? 'badge-p-pay' : 'badge-p-bill')
+              : (e.type === 'payment' ? 'badge-s-pay' : 'badge-s-bill');
+          return `
         <tr class="${e.source === 'purchase' ? 'purchase' : 'sales'}">
           <td>${i + 1}</td>
           <td>${new Date(e.date).toLocaleDateString('en-IN')}</td>
           <td>${e.refNumber || '-'}</td>
           <td>${e.description || (e.source === 'purchase' ? 'Purchase' : 'Sales')}</td>
-          <td><span class="badge ${e.source === 'purchase' ? 'badge-p' : 'badge-s'}">${e.source === 'purchase' ? 'Purchase' : 'Sales'}</span></td>
+          <td><span class="badge ${badgeClass}">${typeLabel}</span></td>
           <td class="right">${e.combinedDebit > 0 ? fmt(e.combinedDebit) : '&#8212;'}</td>
           <td class="right">${e.combinedCredit > 0 ? fmt(e.combinedCredit) : '&#8212;'}</td>
           <td class="right ${e.balance >= 0 ? 'net-pos' : 'net-neg'}">${fmt(Math.abs(e.balance))} ${e.balance >= 0 ? 'Dr' : 'Cr'}</td>
-        </tr>`).join('')}
+        </tr>`;
+      }).join('')}
       <tr class="total-row">
-        <td colspan="7">Net Balance (Closing)</td>
-        <td class="right ${netBalance >= 0 ? 'net-pos' : 'net-neg'}">${fmt(Math.abs(netBalance))} ${netBalance >= 0 ? 'Dr (Party owes you)' : 'Cr (You owe party)'}</td>
+        <td colspan="5">${entryFilter === 'all' ? 'Totals (incl. B/F) &amp; Net Closing Balance' : `Filtered Totals (${filterLabelMap[entryFilter]})`}</td>
+        <td class="right">${fmt(totalDebitInclBbf)}</td>
+        <td class="right">${fmt(totalCreditInclBbf)}</td>
+        <td class="right ${displayClosingBalance >= 0 ? 'net-pos' : 'net-neg'}">${fmt(Math.abs(displayClosingBalance))} ${displayClosingBalance >= 0 ? 'Dr (Party owes you)' : 'Cr (You owe party)'}</td>
       </tr>
     </tbody>
   </table>
@@ -155,17 +237,6 @@ const CombinedLedger = () => {
         win.focus();
         setTimeout(() => { win.print(); win.close(); }, 500);
     };
-
-    const vendor = data?.vendor;
-    const customer = data?.customer;
-    const combinedLedger = data?.combinedLedger || [];
-    const netBalance = data?.netBalance ?? 0;
-    const bbf = data?.bbf ?? 0;
-    const { salesDebitTotal = 0, salesCreditTotal = 0, purchaseCreditTotal = 0, purchaseDebitTotal = 0 } = data || {};
-    const vendorOpening = !from ? (vendor?.openingBalance || 0) : 0;
-    const customerOpening = !from ? (customer?.openingBalance || 0) : 0;
-    const totalDebitInclBbf = (bbf > 0 ? bbf : 0) + combinedLedger.reduce((s, e) => s + (e.combinedDebit || 0), 0);
-    const totalCreditInclBbf = (bbf < 0 ? Math.abs(bbf) : 0) + combinedLedger.reduce((s, e) => s + (e.combinedCredit || 0), 0);
 
     const entryStyle = (source, type) => {
         if (source === 'purchase') {
@@ -192,13 +263,22 @@ const CombinedLedger = () => {
                         options={linkedVendors.map(v => ({ value: v._id, label: `${v.name}${v.companyName ? ` – ${v.companyName}` : ''}` }))}
                     />
                 </div>
-                <button
-                    onClick={handlePrint}
-                    disabled={!selectedVendorId || !data}
-                    className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-semibold text-sm shadow disabled:opacity-50"
-                >
-                    🖨️ Print Statement
-                </button>
+                <div className="flex flex-wrap gap-2">
+                    <button
+                        onClick={handleExportCSV}
+                        disabled={!selectedVendorId || !data}
+                        className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 font-semibold text-sm shadow disabled:opacity-50"
+                    >
+                        📥 Export CSV
+                    </button>
+                    <button
+                        onClick={handlePrint}
+                        disabled={!selectedVendorId || !data}
+                        className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-semibold text-sm shadow disabled:opacity-50"
+                    >
+                        🖨️ Print Statement
+                    </button>
+                </div>
             </div>
 
             {/* Page Title Banner */}
@@ -224,20 +304,45 @@ const CombinedLedger = () => {
                 )}
             </div>
 
-            {/* Date Filters */}
-            <div className="flex flex-wrap items-end gap-3 bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
-                <div>
-                    <label className="block text-xs font-semibold text-gray-500 mb-1">From Date</label>
-                    <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="w-full px-3 py-1.5 border border-gray-200 rounded-lg text-sm" />
+            {/* Date & Type Filters */}
+            <div className="flex flex-wrap items-end justify-between gap-3 bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
+                <div className="flex flex-wrap items-end gap-3">
+                    <div>
+                        <label className="block text-xs font-semibold text-gray-500 mb-1">From Date</label>
+                        <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="w-full px-3 py-1.5 border border-gray-200 rounded-lg text-sm" />
+                    </div>
+                    <div>
+                        <label className="block text-xs font-semibold text-gray-500 mb-1">To Date</label>
+                        <input type="date" value={to} onChange={e => setTo(e.target.value)} className="w-full px-3 py-1.5 border border-gray-200 rounded-lg text-sm" />
+                    </div>
+                    <button onClick={fetchCombined} className="px-4 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 font-semibold text-sm shadow">Apply</button>
+                    {(from || to) && (
+                        <button onClick={() => { setFrom(''); setTo(''); }} className="px-4 py-1.5 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50">Clear</button>
+                    )}
                 </div>
-                <div>
-                    <label className="block text-xs font-semibold text-gray-500 mb-1">To Date</label>
-                    <input type="date" value={to} onChange={e => setTo(e.target.value)} className="w-full px-3 py-1.5 border border-gray-200 rounded-lg text-sm" />
+
+                {/* Separation Filter */}
+                <div className="flex flex-wrap items-center gap-1.5 bg-gray-100 p-1 rounded-xl">
+                    {[
+                        { key: 'all', label: '📒 Total Ledger' },
+                        { key: 'sales', label: '🧾 Sales Only' },
+                        { key: 'purchase', label: '📦 Purchase Only' },
+                        { key: 'payment', label: '💸 Payments Only' },
+                    ].map(tab => (
+                        <button
+                            key={tab.key}
+                            type="button"
+                            onClick={() => setEntryFilter(tab.key)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                entryFilter === tab.key
+                                    ? 'bg-purple-600 text-white shadow-sm'
+                                    : 'text-gray-600 hover:bg-white hover:text-gray-900'
+                            }`}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
                 </div>
-                <button onClick={fetchCombined} className="px-4 py-1.5 bg-purple-600 text-white rounded-lg hover:bg-purple-700 font-semibold text-sm shadow">Apply</button>
-                {(from || to) && (
-                    <button onClick={() => { setFrom(''); setTo(''); }} className="px-4 py-1.5 border border-gray-300 text-gray-700 rounded-lg text-sm hover:bg-gray-50">Clear</button>
-                )}
             </div>
 
             {/* Summary Cards */}
@@ -298,8 +403,13 @@ const CombinedLedger = () => {
             {/* Combined Ledger Table */}
             <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
                 <div className="px-5 py-3 border-b border-gray-100 flex items-center justify-between bg-gradient-to-r from-purple-50 to-indigo-50">
-                    <h2 className="font-bold text-gray-800">Combined Transaction Statement</h2>
-                    <span className="text-sm text-gray-500">{combinedLedger.length} entries</span>
+                    <h2 className="font-bold text-gray-800">
+                        Combined Transaction Statement
+                        {entryFilter !== 'all' && <span className="ml-2 text-xs font-semibold text-purple-700 bg-purple-100 px-2 py-0.5 rounded-full">{filterLabelMap[entryFilter]}</span>}
+                    </h2>
+                    <span className="text-sm text-gray-500">
+                        {entryFilter === 'all' ? `${combinedLedger.length} entries` : `${filteredLedger.length} of ${combinedLedger.length} entries`}
+                    </span>
                 </div>
                 {loading ? (
                     <div className="flex justify-center items-center h-48">
@@ -318,11 +428,11 @@ const CombinedLedger = () => {
                             </p>
                         )}
                     </div>
-                ) : combinedLedger.length === 0 && !loading ? (
+                ) : filteredLedger.length === 0 && !showBbfRow && !loading ? (
                     <div className="text-center py-16 text-gray-400">
                         <p className="text-4xl mb-3">📒</p>
                         <p className="text-lg font-medium">No transactions found</p>
-                        <p className="text-sm">Sales and Purchase entries will appear here once recorded.</p>
+                        <p className="text-sm">{entryFilter === 'all' ? 'Sales and Purchase entries will appear here once recorded.' : `No entries match "${filterLabelMap[entryFilter]}".`}</p>
                     </div>
                 ) : (
                     <div className="overflow-x-auto">
@@ -340,7 +450,7 @@ const CombinedLedger = () => {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-50">
-                                {bbf !== 0 && (
+                                {showBbfRow && (
                                     <tr className="bg-blue-50">
                                         <td className="px-4 py-2 text-gray-400 text-xs">—</td>
                                         <td className="px-4 py-2 text-xs text-gray-500 font-semibold" colSpan={3}>Balance Brought Forward</td>
@@ -354,7 +464,7 @@ const CombinedLedger = () => {
                                         </td>
                                     </tr>
                                 )}
-                                {combinedLedger.map((entry, i) => {
+                                {filteredLedger.map((entry, i) => {
                                     const st = entryStyle(entry.source, entry.type);
                                     return (
                                         <tr key={`${entry._id}-${i}`} className={`${st.bg} hover:brightness-95 transition-all`}>
@@ -395,11 +505,13 @@ const CombinedLedger = () => {
                                     );
                                 })}
                             </tbody>
-                            {(combinedLedger.length > 0 || bbf !== 0) && (
+                            {(filteredLedger.length > 0 || showBbfRow) && (
                                 <tfoot>
                                     <tr className="bg-gray-100 border-t-2 border-gray-300">
                                         <td colSpan={5} className="px-4 py-3 font-bold text-gray-700 text-sm">
-                                            Totals (incl. {from ? 'B/F' : 'Opening'}) &amp; Net Closing Balance
+                                            {entryFilter === 'all'
+                                                ? `Totals (incl. ${from ? 'B/F' : 'Opening'}) & Net Closing Balance`
+                                                : `Filtered Totals (${filterLabelMap[entryFilter]})`}
                                         </td>
                                         <td className="px-4 py-3 text-right font-black text-sm text-emerald-700">
                                             ₹{fmt(totalDebitInclBbf)}
@@ -408,9 +520,9 @@ const CombinedLedger = () => {
                                             ₹{fmt(totalCreditInclBbf)}
                                         </td>
                                         <td className="px-4 py-3 text-right">
-                                            <span className={`text-base font-black ${netBalance > 0 ? 'text-emerald-600' : netBalance < 0 ? 'text-red-600' : 'text-gray-500'}`}>
-                                                ₹{fmt(Math.abs(netBalance))}
-                                                <span className="text-xs ml-1">{netBalance > 0 ? 'Dr' : netBalance < 0 ? 'Cr' : ''}</span>
+                                            <span className={`text-base font-black ${displayClosingBalance > 0 ? 'text-emerald-600' : displayClosingBalance < 0 ? 'text-red-600' : 'text-gray-500'}`}>
+                                                ₹{fmt(Math.abs(displayClosingBalance))}
+                                                <span className="text-xs ml-1">{displayClosingBalance > 0 ? 'Dr' : displayClosingBalance < 0 ? 'Cr' : ''}</span>
                                             </span>
                                         </td>
                                     </tr>
